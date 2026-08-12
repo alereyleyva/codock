@@ -31,7 +31,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T006 [P] Add reusable process, socket, temporary-project, Docker, and capability-gate helpers in test/support/process.go, test/support/socket.go, test/support/project.go, test/support/docker.go, and test/support/capabilities.go
 - [ ] T007 [P] Configure formatting, vet, unit, race, and vulnerability checks in .github/workflows/ci.yml
 - [ ] T008 [P] Configure darwin/amd64, darwin/arm64, linux/amd64, and linux/arm64 release builds in .github/workflows/release.yml
-- [ ] T009 [P] Add deterministic version, protocol, and build metadata in internal/app/version.go and internal/app/version_test.go
+- [X] T009 [P] Add deterministic version, protocol, and build metadata in internal/app/version.go and internal/app/version_test.go
 - [ ] T010 [P] Create the platform-spike evidence table and release-matrix fields in specs/001-codock-local-orchestration/runtime-validation.md
 
 ---
