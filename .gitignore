@@ -1,0 +1,15 @@
+bin/
+dist/
+build/
+coverage/
+*.coverprofile
+*.test
+*.out
+*.log
+.env*
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
