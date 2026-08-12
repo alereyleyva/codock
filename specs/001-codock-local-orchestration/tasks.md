@@ -25,8 +25,8 @@ description: "Implementation tasks for Codock local orchestration"
 
 - [X] T001 Initialize the Go 1.26 module and pin Caddy, modernc SQLite, YAML v3, and Docker Engine dependencies in go.mod and go.sum
 - [ ] T002 [P] Add build, unit, race, integration, E2E, fuzz, vulnerability, and clean targets in Makefile
-- [ ] T003 [P] Create public CLI and host-helper composition roots in cmd/codock/main.go and cmd/codock-host-helper/main.go
-- [ ] T004 [P] Create package skeletons with package documentation in internal/app/doc.go, internal/cli/doc.go, internal/daemon/doc.go, internal/domain/doc.go, internal/manifest/doc.go, internal/compose/doc.go, internal/docker/doc.go, internal/state/doc.go, internal/reconcile/doc.go, internal/endpoint/doc.go, internal/allocator/doc.go, internal/proxy/http/doc.go, internal/proxy/tcp/doc.go, internal/resolver/doc.go, internal/hosthelper/doc.go, internal/diagnostics/doc.go, internal/platform/doc.go, and internal/logging/doc.go
+- [X] T003 [P] Create public CLI and host-helper composition roots in cmd/codock/main.go and cmd/codock-host-helper/main.go
+- [X] T004 [P] Create package skeletons with package documentation in internal/app/doc.go, internal/cli/doc.go, internal/daemon/doc.go, internal/domain/doc.go, internal/manifest/doc.go, internal/compose/doc.go, internal/docker/doc.go, internal/state/doc.go, internal/reconcile/doc.go, internal/endpoint/doc.go, internal/allocator/doc.go, internal/proxy/http/doc.go, internal/proxy/tcp/doc.go, internal/resolver/doc.go, internal/hosthelper/doc.go, internal/diagnostics/doc.go, internal/platform/doc.go, and internal/logging/doc.go
 - [ ] T005 [P] Publish the v1 manifest schema at schema/codock-v1.schema.json from specs/001-codock-local-orchestration/contracts/codock.schema.json
 - [ ] T006 [P] Add reusable process, socket, temporary-project, Docker, and capability-gate helpers in test/support/process.go, test/support/socket.go, test/support/project.go, test/support/docker.go, and test/support/capabilities.go
 - [ ] T007 [P] Configure formatting, vet, unit, race, and vulnerability checks in .github/workflows/ci.yml
