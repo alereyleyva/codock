@@ -219,7 +219,8 @@ Those numbers are implementation details and should be hidden.
 
 Codock should obey the following rule:
 
-> Human-facing endpoints are stable. Infrastructure-facing bindings are disposable.
+> Human-facing endpoints are stable.
+> Infrastructure-facing bindings are disposable.
 
 For example:
 
