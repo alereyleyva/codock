@@ -57,7 +57,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T018 Implement the complete initial SQLite schema, indexes, constraints, and triggers in internal/state/migrations/0001_initial.sql and internal/state/migrations.go
 - [ ] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
 - [ ] T020 Implement transactional repositories for all foundational entities in internal/state/store.go, internal/state/projects.go, internal/state/environments.go, internal/state/endpoints.go, internal/state/operations.go, and internal/state/resources.go
-- [ ] T021 [P] Implement secure XDG and macOS config, state, runtime, generated-artifact, and socket paths in internal/platform/paths.go, internal/platform/darwin/paths.go, and internal/platform/linux/paths.go
+- [X] T021 [P] Implement secure XDG and macOS config, state, runtime, generated-artifact, and socket paths in internal/platform/paths.go, internal/platform/darwin/paths.go, and internal/platform/linux/paths.go
 - [ ] T022 Implement private-directory creation, `umask 077`, socket cleanup, and process singleton locking in internal/daemon/runtime.go and internal/daemon/lock.go
 - [ ] T023 [P] Implement strict versioned daemon request, response, operation, endpoint, diagnostic, and error DTOs in internal/daemon/protocol.go
 - [ ] T024 Implement the HTTP/1.1 Unix-socket server, peer checks, handshake, body limits, timeouts, and error envelopes in internal/daemon/server.go and internal/daemon/peer_darwin.go and internal/daemon/peer_linux.go
