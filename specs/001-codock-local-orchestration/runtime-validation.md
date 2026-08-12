@@ -13,6 +13,16 @@
 This validation covers the Docker and host-network assumptions that can be exercised on the current machine.
 It does not establish Docker Desktop or native Linux support.
 
+## Release Matrix
+
+| Operating system | Architecture | Docker distribution | Engine | Compose | Status | Evidence |
+|---|---|---|---|---|---|---|
+| macOS | arm64 | OrbStack | 29.4.0 | 5.1.2 | Partial | Results below; helper and full data-plane validation remain open |
+| macOS | amd64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
+| macOS | arm64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
+| Linux | amd64 | Native and rootless | Pending | Pending | Not run | Dedicated release host required |
+| Linux | arm64 | Native and rootless | Pending | Pending | Not run | Dedicated release host required |
+
 ## Results
 
 | Validation | Result | Evidence |

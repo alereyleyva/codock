@@ -32,7 +32,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T007 [P] Configure formatting, vet, unit, race, and vulnerability checks in .github/workflows/ci.yml
 - [X] T008 [P] Configure darwin/amd64, darwin/arm64, linux/amd64, and linux/arm64 release builds in .github/workflows/release.yml
 - [X] T009 [P] Add deterministic version, protocol, and build metadata in internal/app/version.go and internal/app/version_test.go
-- [ ] T010 [P] Create the platform-spike evidence table and release-matrix fields in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T010 [P] Create the platform-spike evidence table and release-matrix fields in specs/001-codock-local-orchestration/runtime-validation.md
 
 ---
 
