@@ -53,7 +53,7 @@ description: "Implementation tasks for Codock local orchestration"
 
 - [X] T015 [P] Implement installation, project, environment, service, endpoint, allocation, operation, resource, volume, artifact, receipt, and tombstone domain types in internal/domain/model.go
 - [X] T016 [P] Implement typed public problems, error codes, remediation fields, and credential-safe wrapping in internal/domain/problem.go
-- [ ] T017 [P] Implement local structured logging, sensitive-field rejection, and message redaction in internal/logging/logger.go and internal/logging/redact.go
+- [X] T017 [P] Implement local structured logging, sensitive-field rejection, and message redaction in internal/logging/logger.go and internal/logging/redact.go
 - [ ] T018 Implement the complete initial SQLite schema, indexes, constraints, and triggers in internal/state/migrations/0001_initial.sql and internal/state/migrations.go
 - [ ] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
 - [ ] T020 Implement transactional repositories for all foundational entities in internal/state/store.go, internal/state/projects.go, internal/state/environments.go, internal/state/endpoints.go, internal/state/operations.go, and internal/state/resources.go
