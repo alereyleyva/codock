@@ -24,13 +24,13 @@ description: "Implementation tasks for Codock local orchestration"
 **Purpose**: Initialize the Go project, build entry points, test commands, fixtures, and release automation.
 
 - [X] T001 Initialize the Go 1.26 module and pin Caddy, modernc SQLite, YAML v3, and Docker Engine dependencies in go.mod and go.sum
-- [ ] T002 [P] Add build, unit, race, integration, E2E, fuzz, vulnerability, and clean targets in Makefile
+- [X] T002 [P] Add build, unit, race, integration, E2E, fuzz, vulnerability, and clean targets in Makefile
 - [X] T003 [P] Create public CLI and host-helper composition roots in cmd/codock/main.go and cmd/codock-host-helper/main.go
 - [X] T004 [P] Create package skeletons with package documentation in internal/app/doc.go, internal/cli/doc.go, internal/daemon/doc.go, internal/domain/doc.go, internal/manifest/doc.go, internal/compose/doc.go, internal/docker/doc.go, internal/state/doc.go, internal/reconcile/doc.go, internal/endpoint/doc.go, internal/allocator/doc.go, internal/proxy/http/doc.go, internal/proxy/tcp/doc.go, internal/resolver/doc.go, internal/hosthelper/doc.go, internal/diagnostics/doc.go, internal/platform/doc.go, and internal/logging/doc.go
 - [ ] T005 [P] Publish the v1 manifest schema at schema/codock-v1.schema.json from specs/001-codock-local-orchestration/contracts/codock.schema.json
-- [ ] T006 [P] Add reusable process, socket, temporary-project, Docker, and capability-gate helpers in test/support/process.go, test/support/socket.go, test/support/project.go, test/support/docker.go, and test/support/capabilities.go
-- [ ] T007 [P] Configure formatting, vet, unit, race, and vulnerability checks in .github/workflows/ci.yml
-- [ ] T008 [P] Configure darwin/amd64, darwin/arm64, linux/amd64, and linux/arm64 release builds in .github/workflows/release.yml
+- [X] T006 [P] Add reusable process, socket, temporary-project, Docker, and capability-gate helpers in test/support/process.go, test/support/socket.go, test/support/project.go, test/support/docker.go, and test/support/capabilities.go
+- [X] T007 [P] Configure formatting, vet, unit, race, and vulnerability checks in .github/workflows/ci.yml
+- [X] T008 [P] Configure darwin/amd64, darwin/arm64, linux/amd64, and linux/arm64 release builds in .github/workflows/release.yml
 - [X] T009 [P] Add deterministic version, protocol, and build metadata in internal/app/version.go and internal/app/version_test.go
 - [ ] T010 [P] Create the platform-spike evidence table and release-matrix fields in specs/001-codock-local-orchestration/runtime-validation.md
 
