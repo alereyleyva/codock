@@ -44,15 +44,15 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Tests
 
-- [ ] T011 [P] Write table-driven domain state-transition and invariant tests in internal/domain/model_test.go
+- [X] T011 [P] Write table-driven domain state-transition and invariant tests in internal/domain/model_test.go
 - [ ] T012 [P] Write migration, constraint, transaction-boundary, and crash-reopen tests for every data-model entity in internal/state/migrations_test.go and internal/state/store_test.go
 - [ ] T013 [P] Write private path, mode, umask, symlink, and singleton-lock tests for macOS and Linux in internal/platform/paths_test.go and internal/daemon/lock_test.go
 - [ ] T014 [P] Write daemon handshake, strict JSON, request-limit, timeout, socket-mode, and incompatible-protocol contract tests in test/contract/daemon_handshake_test.go
 
 ### Implementation
 
-- [ ] T015 [P] Implement installation, project, environment, service, endpoint, allocation, operation, resource, volume, artifact, receipt, and tombstone domain types in internal/domain/model.go
-- [ ] T016 [P] Implement typed public problems, error codes, remediation fields, and credential-safe wrapping in internal/domain/problem.go
+- [X] T015 [P] Implement installation, project, environment, service, endpoint, allocation, operation, resource, volume, artifact, receipt, and tombstone domain types in internal/domain/model.go
+- [X] T016 [P] Implement typed public problems, error codes, remediation fields, and credential-safe wrapping in internal/domain/problem.go
 - [ ] T017 [P] Implement local structured logging, sensitive-field rejection, and message redaction in internal/logging/logger.go and internal/logging/redact.go
 - [ ] T018 Implement the complete initial SQLite schema, indexes, constraints, and triggers in internal/state/migrations/0001_initial.sql and internal/state/migrations.go
 - [ ] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
