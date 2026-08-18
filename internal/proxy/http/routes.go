@@ -13,6 +13,7 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
+	"github.com/caddyserver/caddy/v2/modules/filestorage"
 )
 
 type Route struct {
@@ -82,7 +83,8 @@ func gatewayConfig(options Options, routes []Route, adminEnabled bool, trackerID
 		},
 	}
 	return &caddy.Config{
-		Admin: admin,
+		Admin:      admin,
+		StorageRaw: caddyconfig.JSONModuleObject(filestorage.FileStorage{Root: options.StoragePath}, "module", "file_system", nil),
 		AppsRaw: caddy.ModuleMap{
 			"http": caddyconfig.JSON(httpApp, nil),
 		},

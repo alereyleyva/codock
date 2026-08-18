@@ -29,6 +29,7 @@ const (
 type Options struct {
 	ListenAddress   string
 	AdminSocketPath string
+	StoragePath     string
 	GracePeriod     time.Duration
 }
 
@@ -96,6 +97,13 @@ func Start(options Options) (*Gateway, error) {
 	}
 	if err := prepareAdminSocket(normalizedOptions.AdminSocketPath); err != nil {
 		return nil, err
+	}
+	if err := os.Mkdir(normalizedOptions.StoragePath, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("create private Caddy storage: %w", err)
+	}
+	storageInfo, err := os.Lstat(normalizedOptions.StoragePath)
+	if err != nil || !storageInfo.IsDir() || storageInfo.Mode().Perm() != 0o700 {
+		return nil, errors.New("Caddy storage must be a private directory with mode 0700")
 	}
 
 	tracker := newRequestTracker()
@@ -214,6 +222,12 @@ func normalizeOptions(options Options) (Options, error) {
 	}
 	if options.AdminSocketPath == "" || !filepath.IsAbs(options.AdminSocketPath) || filepath.Clean(options.AdminSocketPath) != options.AdminSocketPath {
 		return Options{}, errors.New("Caddy admin socket path must be a clean absolute path")
+	}
+	if options.StoragePath == "" {
+		options.StoragePath = filepath.Join(filepath.Dir(options.AdminSocketPath), "caddy-storage")
+	}
+	if !filepath.IsAbs(options.StoragePath) || filepath.Clean(options.StoragePath) != options.StoragePath {
+		return Options{}, errors.New("Caddy storage path must be clean and absolute")
 	}
 	if err := validateGracePeriod(options.GracePeriod); err != nil {
 		return Options{}, err

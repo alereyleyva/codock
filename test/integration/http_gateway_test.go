@@ -38,6 +38,10 @@ func TestHTTPGateway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start HTTP gateway: %v", err)
 	}
+	storageInfo, err := os.Stat(filepath.Join(adminDirectory, "caddy-storage"))
+	if err != nil || !storageInfo.IsDir() || storageInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("private Caddy storage = %v, %v, want directory 0700", storageInfo, err)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
