@@ -103,7 +103,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T048 [US1] Implement complete `!override` port replacement, ownership labels, volume labels, and generated-artifact recording in internal/compose/override.go
 - [ ] T049 [US1] Implement canonical-model Compose up execution with explicit project name, profiles, captured stdout/stderr, and no shell expansion in internal/compose/lifecycle.go
 - [ ] T050 [P] [US1] Implement Docker context/version validation, container and volume inspection, event subscription, label verification, and ephemeral binding discovery in internal/docker/client.go and internal/docker/events.go
-- [ ] T051 [P] [US1] Implement v1 hostname and stable address formatting rules in internal/endpoint/naming.go and internal/endpoint/format.go
+- [X] T051 [P] [US1] Implement v1 hostname and stable address formatting rules in internal/endpoint/naming.go and internal/endpoint/format.go
 - [ ] T052 [US1] Implement hash-first persisted loopback allocation, reserved-address filtering, probes, conflict detection, and stable retention in internal/allocator/allocator.go
 - [ ] T053 [P] [US1] Implement the strict host-helper runtime server, peer authorization, generation checks, and receipt store in internal/hosthelper/server.go and internal/hosthelper/receipts.go
 - [ ] T054 [US1] Implement atomic receipt-backed hosts-block reconciliation in internal/hosthelper/hosts.go and internal/hosthelper/hosts_darwin.go and internal/hosthelper/hosts_linux.go
