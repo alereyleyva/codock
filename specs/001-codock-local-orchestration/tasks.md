@@ -46,7 +46,7 @@ description: "Implementation tasks for Codock local orchestration"
 
 - [X] T011 [P] Write table-driven domain state-transition and invariant tests in internal/domain/model_test.go
 - [X] T012 [P] Write migration, constraint, transaction-boundary, and crash-reopen tests for every data-model entity in internal/state/migrations_test.go and internal/state/store_test.go
-- [ ] T013 [P] Write private path, mode, umask, symlink, and singleton-lock tests for macOS and Linux in internal/platform/paths_test.go and internal/daemon/lock_test.go
+- [X] T013 [P] Write private path, mode, umask, symlink, and singleton-lock tests for macOS and Linux in internal/platform/paths_test.go and internal/daemon/lock_test.go
 - [ ] T014 [P] Write daemon handshake, strict JSON, request-limit, timeout, socket-mode, and incompatible-protocol contract tests in test/contract/daemon_handshake_test.go
 
 ### Implementation
@@ -58,7 +58,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
 - [X] T020 Implement transactional repositories for all foundational entities in internal/state/store.go, internal/state/projects.go, internal/state/environments.go, internal/state/endpoints.go, internal/state/operations.go, and internal/state/resources.go
 - [X] T021 [P] Implement secure XDG and macOS config, state, runtime, generated-artifact, and socket paths in internal/platform/paths.go, internal/platform/darwin/paths.go, and internal/platform/linux/paths.go
-- [ ] T022 Implement private-directory creation, `umask 077`, socket cleanup, and process singleton locking in internal/daemon/runtime.go and internal/daemon/lock.go
+- [X] T022 Implement private-directory creation, `umask 077`, socket cleanup, and process singleton locking in internal/daemon/runtime.go and internal/daemon/lock.go
 - [ ] T023 [P] Implement strict versioned daemon request, response, operation, endpoint, diagnostic, and error DTOs in internal/daemon/protocol.go
 - [ ] T024 Implement the HTTP/1.1 Unix-socket server, peer checks, handshake, body limits, timeouts, and error envelopes in internal/daemon/server.go and internal/daemon/peer_darwin.go and internal/daemon/peer_linux.go
 - [ ] T025 Implement the negotiated Unix-socket daemon client and safe socket discovery in internal/daemon/client.go
