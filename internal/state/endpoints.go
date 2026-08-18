@@ -3,7 +3,9 @@ package state
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/netip"
+	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
 )
@@ -80,4 +82,49 @@ func (store *Store) IPAllocation(ctx context.Context, endpointID domain.ID) (dom
 	}
 	allocation.ReleasedAt, err = parseNullableTime(releasedAt)
 	return allocation, err
+}
+
+func (store *Store) IPAllocationByAddress(ctx context.Context, address netip.Addr) (domain.IPAllocation, error) {
+	var allocation domain.IPAllocation
+	var encodedAddress, allocatedAt string
+	var releasedAt sql.NullString
+	err := store.queryRow(ctx, `SELECT endpoint_id, address, allocation_version, allocated_at, released_at FROM ip_allocations WHERE address = ? ORDER BY released_at IS NULL DESC, allocated_at DESC LIMIT 1`, address.String()).Scan(
+		&allocation.EndpointID, &encodedAddress, &allocation.AllocationVersion, &allocatedAt, &releasedAt)
+	if err != nil {
+		return allocation, err
+	}
+	allocation.Address, err = netip.ParseAddr(encodedAddress)
+	if err != nil {
+		return allocation, err
+	}
+	if allocation.AllocatedAt, err = decodeTime(allocatedAt); err != nil {
+		return allocation, err
+	}
+	allocation.ReleasedAt, err = parseNullableTime(releasedAt)
+	return allocation, err
+}
+
+func (store *Store) ReleaseIPAllocation(ctx context.Context, endpointID domain.ID, releasedAt time.Time) error {
+	allocation, err := store.IPAllocation(ctx, endpointID)
+	if err != nil {
+		return err
+	}
+	if allocation.ReleasedAt != nil {
+		return nil
+	}
+	allocation.ReleasedAt = &releasedAt
+	if err := allocation.Validate(); err != nil {
+		return err
+	}
+	if err := store.exec(ctx, `UPDATE ip_allocations SET released_at = ? WHERE endpoint_id = ? AND released_at IS NULL`, encodeTime(releasedAt), endpointID); err != nil {
+		return err
+	}
+	updated, err := store.IPAllocation(ctx, endpointID)
+	if err != nil {
+		return err
+	}
+	if updated.ReleasedAt == nil {
+		return errors.New("allocation was not released")
+	}
+	return nil
 }
