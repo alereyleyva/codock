@@ -88,7 +88,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T036 [P] [US1] Write golden tests for canonical Compose capture, `!override` output, ownership labels, preserved settings, and rejected wildcard publications in internal/compose/override_test.go and test/contract/compose_test.go
 - [ ] T037 [P] [US1] Write deterministic hostname, canonical-port, collision, and persistent allocation tests in internal/endpoint/naming_test.go and internal/allocator/allocator_test.go
 - [ ] T038 [P] [US1] Write typed hosts, alias, listener-acquisition, descriptor-passing, generation, and peer-authorization contract tests in test/contract/host_helper_test.go
-- [ ] T039 [P] [US1] Write real Caddy gateway integration tests for exact-host routing and long-lived HTTP traffic in test/integration/http_gateway_test.go
+- [X] T039 [P] [US1] Write real Caddy gateway integration tests for exact-host routing and long-lived HTTP traffic in test/integration/http_gateway_test.go
 - [X] T040 [P] [US1] Write real PostgreSQL and Redis same-port isolation tests plus synthetic half-close tests in test/integration/tcp_proxy_test.go
 - [ ] T041 [P] [US1] Write the two-project, eight-endpoint, source-checksum, standard-inspection, and no-internal-port E2E test in test/e2e/multi_project_test.go
 - [ ] T042 [P] [US1] Write external-peer LAN isolation tests for HTTP, PostgreSQL, and Redis in test/e2e/local_only_test.go
@@ -110,7 +110,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T055 [US1] Implement macOS alias reconciliation, Linux loopback verification, approved listener binding, and descriptor transfer in internal/hosthelper/loopback_darwin.go, internal/hosthelper/loopback_linux.go, internal/hosthelper/listener.go, internal/hosthelper/fd_darwin.go, and internal/hosthelper/fd_linux.go
 - [ ] T056 [US1] Implement the typed unprivileged helper client and desired-set resolver reconciliation in internal/hosthelper/client.go and internal/resolver/resolver.go
 - [X] T057 [P] [US1] Implement streaming TCP listener lifecycle, bidirectional copy, half-close, cancellation, and dynamic upstream replacement in internal/proxy/tcp/proxy.go and internal/proxy/tcp/manager.go
-- [ ] T058 [P] [US1] Implement embedded Caddy startup, exact-host route reconciliation, disabled automatic HTTPS, private admin socket, and no Docker access in internal/proxy/http/gateway.go and internal/proxy/http/routes.go
+- [X] T058 [P] [US1] Implement embedded Caddy startup, exact-host route reconciliation, disabled automatic HTTPS, private admin socket, and no Docker access in internal/proxy/http/gateway.go and internal/proxy/http/routes.go
 - [ ] T059 [US1] Implement project, service, endpoint, allocation, artifact, resource, and volume-claim persistence for an accepted up generation in internal/state/up.go
 - [ ] T060 [US1] Implement observe-before-act up reconciliation across Compose, Docker, aliases, resolver, HTTP routes, TCP listeners, reachability, and final status in internal/reconcile/up.go
 - [ ] T061 [US1] Implement `POST /v1/environments/up` submission, polling, idempotency, and result mapping in internal/daemon/environments.go and internal/daemon/operations.go
