@@ -20,6 +20,7 @@ var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z
 
 func NewEnvironmentHandler(operations EnvironmentOperations) http.Handler {
 	router := http.NewServeMux()
+	registerQueryRoutes(router, operations)
 	router.HandleFunc("POST /v1/environments/up", func(response http.ResponseWriter, request *http.Request) {
 		if operations == nil {
 			writeProblem(response, http.StatusServiceUnavailable, unavailableOperationsProblem())

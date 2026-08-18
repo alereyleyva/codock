@@ -138,6 +138,45 @@ This is OrbStack and injected-host evidence only.
 It does not validate Docker Desktop, native or rootless Linux, helper-managed macOS aliases, privileged listener transfer, physical-LAN isolation, or release-platform parity.
 T029, T030, and T064 remain open for those missing capabilities and hosts.
 
+## 2026-08-18 US3 Stable Queries and Standard Clients
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T080-T081 CLI contracts | PASS | Golden tests cover sorted human and JSON `ps` output, exact combined filters, address, URL, JSON, env, HTTP port 80, missing schemes, safe variable names, credential rejection, and exit codes. |
+| T082 daemon query contract | PASS | SQLite-backed contract tests exercise exact project and environment filters plus endpoint lookup. Responses omit public IPs, target ports, upstream bindings, container IDs, config digests, and credential canaries. |
+| T083 machine output | PASS | Subprocess tests confirm JSON stdout contains one value, diagnostics stay off stdout, and errors use stderr with the documented exit code. |
+| T084 standard clients | PASS WITH INJECTED HOST ADAPTER | `curl` 8.7.1, `psql` 16.15, and `redis-cli` 7.4.10 connected to HTTP, PostgreSQL, and Redis after discovering each endpoint through the CLI query path. The test uses the injected adapter's loopback listener because T030 aliases and the privileged port 80 listener are unavailable on this host. |
+| T085-T087 state and daemon queries | PASS | The read model selects only environment, service, and stable endpoint columns. Exact SQL equality filters and stable endpoint routes return deterministic public objects and `404` for missing endpoints. |
+| T088-T091 rendering and commands | PASS | `ps` and `endpoint` sort output, strip daemon selection IDs from CLI JSON, validate schemes before writing, omit URL variables when no scheme exists, discover the current project, select one exact environment, and keep primary output on stdout. |
+| T092 validation run | PASS WITH EXISTING PLATFORM GATE | Unit, race, contract, supported integration, supported integration race, E2E, E2E race rerun, vet, and build commands passed. The unmodified integration suite still fails only at T030. |
+
+Commands and outcomes:
+
+```text
+go test ./...                                                        PASS
+go test -race ./...                                                  PASS
+go test ./test/contract -count=1                                    PASS
+go test -race ./test/contract -count=1                              PASS
+go test -tags=integration ./... -count=1                            FAIL: T030 capability unavailable
+go test -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1                PASS after one FIFO interpolation failure
+go test -race -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1                PASS
+go test -tags=e2e ./test/e2e -count=1                                PASS, 85.293s
+go test -race -tags=e2e ./test/e2e -count=1                          PASS on rerun, 84.852s
+go vet ./...                                                         PASS
+go build ./cmd/codock ./cmd/codock-host-helper                      PASS
+```
+
+The first supported-integration attempt failed in the existing canonical-runtime test because Compose reported `ROOT_IMAGE` missing during interpolation.
+The clean rerun passed in 27.598 seconds, and the race run passed in 26.386 seconds.
+
+The first full E2E race attempt failed in the existing local-only test when PostgreSQL returned an unexpected EOF during startup.
+The complete race suite passed on the clean rerun.
+
+The standard-client test proves the query, rendering, and client flow against real services and native client binaries.
+It does not replace the open helper-backed alias, privileged listener, Docker Desktop, Linux, or physical-LAN release evidence.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

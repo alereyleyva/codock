@@ -10,19 +10,69 @@ import (
 	"github.com/alereyleyva/codock/internal/manifest"
 )
 
+type DaemonClient interface {
+	upClient
+	ListEnvironments(context.Context, string, string) (daemon.EnvironmentListResponse, error)
+	Endpoint(context.Context, string, string) (daemon.EndpointResponse, error)
+}
+
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "up" {
+	if len(args) > 0 && (args[0] == "up" || args[0] == "ps" || args[0] == "endpoint") {
+		if invalidClientCommand(args) {
+			switch args[0] {
+			case "up":
+				return runUp(ctx, args[1:], stdout, stderr, upDependencies{})
+			case "ps":
+				return runPS(ctx, args[1:], stdout, stderr, nil)
+			case "endpoint":
+				return runEndpoint(ctx, args[1:], stdout, stderr, nil)
+			}
+		}
 		client, err := daemon.Dial(ctx, daemon.ClientOptions{BuildInfo: app.CurrentBuildInfo()})
 		if err != nil {
 			return renderCommandError(stderr, err)
 		}
 		defer client.Close()
+		return RunWithClient(ctx, args, stdout, stderr, client)
+	}
+	return run(ctx, args, stderr, app.RunDaemon)
+}
+
+func invalidClientCommand(args []string) bool {
+	switch args[0] {
+	case "up":
+		_, err := ParseUpCommand(args[1:])
+		return err != nil
+	case "ps":
+		_, err := ParsePSCommand(args[1:])
+		return err != nil
+	case "endpoint":
+		_, err := ParseEndpointCommand(args[1:])
+		return err != nil
+	default:
+		return false
+	}
+}
+
+func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer, client DaemonClient) int {
+	if len(args) == 0 || client == nil {
+		_, _ = io.WriteString(stderr, "Usage: codock <up|ps|endpoint|daemon>\n")
+		return 2
+	}
+	switch args[0] {
+	case "up":
 		return runUp(ctx, args[1:], stdout, stderr, upDependencies{
 			discover:         manifest.Discover,
 			client:           client,
 			requestID:        newRequestID,
 			workingDirectory: func() (string, error) { return os.Getwd() },
 		})
+	case "ps":
+		return runPS(ctx, args[1:], stdout, stderr, client)
+	case "endpoint":
+		return runEndpoint(ctx, args[1:], stdout, stderr, client)
+	default:
+		_, _ = io.WriteString(stderr, "Usage: codock <up|ps|endpoint|daemon>\n")
+		return 2
 	}
-	return run(ctx, args, stderr, app.RunDaemon)
 }

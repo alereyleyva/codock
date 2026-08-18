@@ -21,6 +21,12 @@ type DownCommand struct {
 	JSON          bool
 }
 
+type PSCommand struct {
+	Project     string
+	Environment string
+	JSON        bool
+}
+
 type EndpointCommand struct {
 	Name        string
 	Environment string
@@ -63,6 +69,30 @@ func ParseDownCommand(args []string) (DownCommand, error) {
 		}
 	}
 	return DownCommand{Project: *project, Environment: resolved, DeleteVolumes: *deleteVolumes, Forget: *forget, JSON: *jsonOutput}, nil
+}
+
+func ParsePSCommand(args []string) (PSCommand, error) {
+	flags := flag.NewFlagSet("ps", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	project := flags.String("project", "", "tracked project")
+	environment := flags.String("env", "", "environment name")
+	jsonOutput := flags.Bool("json", false, "write JSON output")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return PSCommand{}, errors.New("invalid ps arguments")
+	}
+	if *project != "" {
+		if _, err := domain.ComposeProjectName(*project, domain.DefaultEnvironmentName); err != nil {
+			return PSCommand{}, err
+		}
+	}
+	if *environment != "" {
+		resolved, err := domain.ResolveEnvironmentName(*environment)
+		if err != nil {
+			return PSCommand{}, err
+		}
+		*environment = resolved
+	}
+	return PSCommand{Project: *project, Environment: *environment, JSON: *jsonOutput}, nil
 }
 
 func ParseEndpointCommand(args []string) (EndpointCommand, error) {

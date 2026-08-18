@@ -1,6 +1,10 @@
 package cli
 
-import "testing"
+import (
+	"bytes"
+	"context"
+	"testing"
+)
 
 func TestEnvironmentCommandParsingDefaultsAndTargetsExactly(t *testing.T) {
 	up, err := ParseUpCommand(nil)
@@ -30,6 +34,22 @@ func TestEnvironmentCommandParsingRejectsInvalidOrAmbiguousArguments(t *testing.
 	} {
 		if err := parse(); err == nil {
 			t.Fatal("invalid command arguments were accepted")
+		}
+	}
+}
+
+func TestRunRejectsInvalidClientArgumentsBeforeDialing(t *testing.T) {
+	for _, args := range [][]string{
+		{"up", "--env", "Feature/Auth"},
+		{"ps", "--project", "Payments"},
+		{"endpoint"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), args, &stdout, &stderr); code != 2 {
+			t.Fatalf("Run(%v) exit = %d, stdout = %q, stderr = %q", args, code, stdout.String(), stderr.String())
+		}
+		if stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("Run(%v) stdout = %q, stderr = %q", args, stdout.String(), stderr.String())
 		}
 	}
 }

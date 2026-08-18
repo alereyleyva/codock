@@ -161,22 +161,22 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Tests
 
-- [ ] T080 [P] [US3] Write CLI golden and exit-code contract tests for `ps` human/JSON output and exact project/environment filters in test/contract/cli_ps_test.go
-- [ ] T081 [P] [US3] Write CLI golden tests for endpoint address, URL, JSON, env, HTTP port 80, missing scheme, and credential omission in test/contract/cli_endpoint_test.go
-- [ ] T082 [P] [US3] Write daemon list-environments and get-endpoint API contract tests that reject internal binding fields in test/contract/daemon_query_test.go
-- [ ] T083 [P] [US3] Write stdout/stderr separation and one-JSON-value process tests in test/integration/machine_output_test.go
-- [ ] T084 [P] [US3] Write a standard-client endpoint-discovery E2E test using curl, psql, and redis-cli in test/e2e/normal_tools_test.go
+- [X] T080 [P] [US3] Write CLI golden and exit-code contract tests for `ps` human/JSON output and exact project/environment filters in test/contract/cli_ps_test.go
+- [X] T081 [P] [US3] Write CLI golden tests for endpoint address, URL, JSON, env, HTTP port 80, missing scheme, and credential omission in test/contract/cli_endpoint_test.go
+- [X] T082 [P] [US3] Write daemon list-environments and get-endpoint API contract tests that reject internal binding fields in test/contract/daemon_query_test.go
+- [X] T083 [P] [US3] Write stdout/stderr separation and one-JSON-value process tests in test/integration/machine_output_test.go
+- [X] T084 [P] [US3] Write a standard-client endpoint-discovery E2E test using curl, psql, and redis-cli in test/e2e/normal_tools_test.go
 
 ### Implementation
 
-- [ ] T085 [P] [US3] Implement read models that join environments, services, and endpoints without secret or internal-binding fields in internal/state/queries.go
-- [ ] T086 [US3] Implement exact project/environment filtering on `GET /v1/environments` in internal/daemon/query.go
-- [ ] T087 [US3] Implement stable-only `GET /v1/environments/{environment_id}/endpoints/{endpoint_name}` responses in internal/daemon/query.go
-- [ ] T088 [P] [US3] Implement deterministic table and structured environment rendering in internal/cli/render_ps.go
-- [ ] T089 [P] [US3] Implement address, URL, JSON, and env endpoint rendering with scheme validation and safe variable names in internal/cli/render_endpoint.go
-- [ ] T090 [US3] Implement `codock ps` filters, daemon query, JSON selection, and exits in internal/cli/ps.go
-- [ ] T091 [US3] Implement `codock endpoint <name>` environment selection, format parsing, daemon query, and errors in internal/cli/endpoint.go
-- [ ] T092 [US3] Run the US3 contract and E2E suites and record standard-client and no-credential evidence in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T085 [P] [US3] Implement read models that join environments, services, and endpoints without secret or internal-binding fields in internal/state/queries.go
+- [X] T086 [US3] Implement exact project/environment filtering on `GET /v1/environments` in internal/daemon/query.go
+- [X] T087 [US3] Implement stable-only `GET /v1/environments/{environment_id}/endpoints/{endpoint_name}` responses in internal/daemon/query.go
+- [X] T088 [P] [US3] Implement deterministic table and structured environment rendering in internal/cli/render_ps.go
+- [X] T089 [P] [US3] Implement address, URL, JSON, and env endpoint rendering with scheme validation and safe variable names in internal/cli/render_endpoint.go
+- [X] T090 [US3] Implement `codock ps` filters, daemon query, JSON selection, and exits in internal/cli/ps.go
+- [X] T091 [US3] Implement `codock endpoint <name>` environment selection, format parsing, daemon query, and errors in internal/cli/endpoint.go
+- [X] T092 [US3] Run the US3 contract and E2E suites and record standard-client and no-credential evidence in specs/001-codock-local-orchestration/runtime-validation.md
 
 **Checkpoint**: All reported values work in standard clients, filters are exact, machine output parses cleanly, and no internal port or credential appears.
 
