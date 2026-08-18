@@ -4,7 +4,9 @@ go 1.26
 
 require (
 	github.com/caddyserver/caddy/v2 v2.10.2
+	github.com/dlclark/regexp2 v1.11.5
 	github.com/docker/docker v28.5.1+incompatible
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.yaml.in/yaml/v3 v3.0.4
 	modernc.org/sqlite v1.38.2
 )

@@ -82,8 +82,8 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T030 [P] [US1] Build and run arbitrary Linux 127/8 bind and macOS lo0 /32 alias spikes in test/integration/loopback_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T031 [P] [US1] Build and run Caddy host routing, response streaming, request streaming, SSE, WebSocket, large-upload, and live-route replacement spikes in test/integration/http_gateway_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T032 [P] [US1] Build and run TCP half-close, PostgreSQL, and Redis forwarding spikes in test/integration/tcp_proxy_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
-- [ ] T033 [P] [US1] Write YAML and JSON Schema parity contract tests for valid, unknown-field, duplicate-key, slug, port, kind, and compose-file fixtures in test/contract/manifest_test.go
-- [ ] T034 [P] [US1] Write manifest parser fuzz tests for malformed, oversized, control-character, alias, duplicate-key, and hostile scalar inputs in internal/manifest/fuzz_test.go
+- [X] T033 [P] [US1] Write YAML and JSON Schema parity contract tests for valid, unknown-field, duplicate-key, slug, port, kind, and compose-file fixtures in test/contract/manifest_test.go
+- [X] T034 [P] [US1] Write manifest parser fuzz tests for malformed, oversized, control-character, alias, duplicate-key, and hostile scalar inputs in internal/manifest/fuzz_test.go
 - [ ] T035 [P] [US1] Write nearest-ancestor discovery and project-root confinement tests in internal/manifest/discovery_test.go and internal/compose/control_graph_test.go
 - [ ] T036 [P] [US1] Write golden tests for canonical Compose capture, `!override` output, ownership labels, preserved settings, and rejected wildcard publications in internal/compose/override_test.go and test/contract/compose_test.go
 - [ ] T037 [P] [US1] Write deterministic hostname, canonical-port, collision, and persistent allocation tests in internal/endpoint/naming_test.go and internal/allocator/allocator_test.go
@@ -95,8 +95,8 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Implementation
 
-- [ ] T043 [P] [US1] Implement nearest-ancestor `codock.yaml` discovery and canonical project identity in internal/manifest/discovery.go
-- [ ] T044 [P] [US1] Implement strict typed YAML decoding, duplicate-key detection, schema-equivalent validation, and endpoint defaults in internal/manifest/loader.go and internal/manifest/validate.go
+- [X] T043 [P] [US1] Implement nearest-ancestor `codock.yaml` discovery and canonical project identity in internal/manifest/discovery.go
+- [X] T044 [P] [US1] Implement strict typed YAML decoding, duplicate-key detection, schema-equivalent validation, and endpoint defaults in internal/manifest/loader.go and internal/manifest/validate.go
 - [ ] T045 [US1] Implement descriptor-relative no-follow capture of Compose files, includes, extends files, and interpolation env files beneath the project root in internal/compose/control_graph.go and internal/compose/open_beneath_darwin.go and internal/compose/open_beneath_linux.go
 - [ ] T046 [US1] Implement private streaming namespaces, sensitive pipe endpoints, source digest rechecks, memory cleanup, and canonical Compose JSON capture in internal/compose/stream.go and internal/compose/config.go
 - [ ] T047 [US1] Implement effective Compose semantic validation for services, ports, host networking, container names, volume names, named networks, external networks, and local contexts in internal/compose/validate.go
