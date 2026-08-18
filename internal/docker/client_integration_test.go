@@ -86,6 +86,15 @@ func TestLocalDockerClientInspectionEventsAndBinding(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	observed, err := client.ListManagedContainers(ctx, map[string]string{
+		LabelInstallation: "installation-t050", LabelEnvironment: "environment-t050",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observed) != 1 || observed[0].ID != inspection.ID {
+		t.Fatalf("ListManagedContainers() = %#v", observed)
+	}
 	binding, err := client.DiscoverBinding(ctx, containerName, 8080, "tcp")
 	if err != nil {
 		t.Fatal(err)

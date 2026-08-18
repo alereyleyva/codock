@@ -1,2 +1,2 @@
-// Package reconcile converges observed resources on desired state.
+// Package reconcile converges retained Codock environments with observed runtime state.
 package reconcile

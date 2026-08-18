@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/volume"
 	dockerclient "github.com/docker/docker/client"
 )
@@ -27,6 +28,7 @@ const (
 	LabelGeneration     = "dev.codock.generation"
 	LabelVolumeToken    = "dev.codock.volume-token"
 	LabelComposeProject = "com.docker.compose.project"
+	LabelComposeService = "com.docker.compose.service"
 	LabelComposeVolume  = "com.docker.compose.volume"
 )
 
@@ -244,6 +246,35 @@ func (client *Client) InspectContainer(ctx context.Context, identifier string) (
 		return Container{}, operationError("inspect Docker container", err)
 	}
 	return containerSnapshot(inspection), nil
+}
+
+func (client *Client) ListManagedContainers(ctx context.Context, labels map[string]string) ([]Container, error) {
+	if client == nil || client.engine == nil || ctx == nil {
+		return nil, operationError("list Docker containers", errors.New("Docker client and context are required"))
+	}
+	filter := filters.NewArgs(filters.Arg("label", LabelManaged+"=true"))
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		filter.Add("label", key+"="+labels[key])
+	}
+	summaries, err := client.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: filter})
+	if err != nil {
+		return nil, operationError("list Docker containers", err)
+	}
+	containers := make([]Container, 0, len(summaries))
+	for _, summary := range summaries {
+		observed, err := client.InspectContainer(ctx, summary.ID)
+		if err != nil {
+			return nil, err
+		}
+		containers = append(containers, observed)
+	}
+	sort.Slice(containers, func(left, right int) bool { return containers[left].ID < containers[right].ID })
+	return containers, nil
 }
 
 func (client *Client) InspectVolume(ctx context.Context, identifier string) (Volume, error) {

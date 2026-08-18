@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,11 @@ import (
 	"time"
 
 	"github.com/alereyleyva/codock/internal/daemon"
+	"github.com/alereyleyva/codock/internal/docker"
+	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/logging"
 	"github.com/alereyleyva/codock/internal/platform"
+	"github.com/alereyleyva/codock/internal/reconcile"
 	"github.com/alereyleyva/codock/internal/state"
 )
 
@@ -35,6 +39,8 @@ type DaemonOptions struct {
 	AuthorizedUID   int
 	LogWriter       io.Writer
 	ShutdownTimeout time.Duration
+	UpRunner        daemon.UpRunner
+	HostRuntime     reconcile.HostRuntime
 }
 
 func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
@@ -78,6 +84,27 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	if err := store.EnsureInstallation(ctx, domain.Installation{
+		ID: domain.ID(installationID), OwnerUID: os.Getuid(), SchemaVersion: 1, Domain: "dev.test",
+		LoopbackCIDR: netip.MustParsePrefix("127.80.0.0/16"), CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return fmt.Errorf("initialize installation state: %w", err)
+	}
+	hostRuntime := options.HostRuntime
+	if hostRuntime == nil {
+		hostRuntime = reconcile.NewUnavailableHostRuntime(nil)
+	}
+	upRunner := options.UpRunner
+	if upRunner == nil {
+		upRunner = lazyProductionRunner{store: store, paths: paths, host: hostRuntime}
+	}
+	operations, err := daemon.NewOperationService(daemon.OperationServiceOptions{
+		Context: ctx, InstallationID: domain.ID(installationID), Store: store, Reconciler: upRunner,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize environment operations: %w", err)
+	}
 	buildInfo := options.BuildInfo
 	if buildInfo.ProtocolMin == 0 {
 		buildInfo = CurrentBuildInfo()
@@ -91,6 +118,7 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		AuthorizedUID:  authorizedUID,
 		BuildInfo:      buildInfo,
 		InstallationID: installationID,
+		Handler:        daemon.NewEnvironmentHandler(operations),
 		ErrorLog:       slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	})
 	if err != nil {
@@ -127,6 +155,27 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		logger.Info("daemon stopped")
 		return errors.Join(shutdownErr, serveErr)
 	}
+}
+
+type lazyProductionRunner struct {
+	store *state.Store
+	paths platform.Paths
+	host  reconcile.HostRuntime
+}
+
+func (runner lazyProductionRunner) Up(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
+	dockerClient, err := docker.NewClient(ctx)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	defer dockerClient.Close()
+	adapter, err := reconcile.NewProductionAdapter(reconcile.ProductionOptions{
+		Store: runner.store, Paths: runner.paths, Docker: dockerClient, Host: runner.host,
+	})
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.NewUpReconciler(adapter).Up(ctx, request)
 }
 
 func resolveDaemonPaths(paths platform.Paths) (platform.Paths, error) {

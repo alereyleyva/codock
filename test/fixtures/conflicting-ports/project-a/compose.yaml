@@ -1,0 +1,36 @@
+services:
+  web:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "3000", "-h", "/srv"]
+    volumes:
+      - ./web:/srv:ro
+    ports:
+      - "3000:3000"
+  api:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "8080", "-h", "/srv"]
+    volumes:
+      - ./api:/srv:ro
+    ports:
+      - "8080:8080"
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: codock
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d codock"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    ports:
+      - "5432:5432"
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    ports:
+      - "6379:6379"

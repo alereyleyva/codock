@@ -10,6 +10,41 @@ import (
 	"github.com/alereyleyva/codock/internal/domain"
 )
 
+func (store *Store) EndpointsByEnvironment(ctx context.Context, environmentID domain.ID) ([]domain.Endpoint, error) {
+	query := `SELECT id FROM endpoints WHERE environment_id = ? ORDER BY logical_name`
+	var rows *sql.Rows
+	var err error
+	if store.tx != nil {
+		rows, err = store.tx.QueryContext(ctx, query, environmentID)
+	} else {
+		rows, err = store.db.QueryContext(ctx, query, environmentID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []domain.ID
+	for rows.Next() {
+		var id domain.ID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	endpoints := make([]domain.Endpoint, 0, len(ids))
+	for _, id := range ids {
+		endpoint, err := store.Endpoint(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		endpoints = append(endpoints, endpoint)
+	}
+	return endpoints, nil
+}
+
 func (store *Store) CreateEndpoint(ctx context.Context, endpoint domain.Endpoint) error {
 	if err := endpoint.Validate(); err != nil {
 		return err

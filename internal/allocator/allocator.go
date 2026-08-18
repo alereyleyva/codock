@@ -63,6 +63,54 @@ type Allocator struct {
 	mu               sync.Mutex
 }
 
+func (allocator *Allocator) Select(ctx context.Context, endpointID domain.ID) (domain.IPAllocation, error) {
+	if strings.TrimSpace(string(endpointID)) == "" {
+		return domain.IPAllocation{}, errors.New("endpoint ID is required")
+	}
+	allocator.mu.Lock()
+	defer allocator.mu.Unlock()
+
+	persisted, err := allocator.store.IPAllocation(ctx, endpointID)
+	if err == nil {
+		if persisted.ReleasedAt != nil {
+			return domain.IPAllocation{}, ErrAllocationReleased
+		}
+		conflicts, conflictErr := allocator.conflicts(ctx, persisted.Address)
+		if conflictErr != nil {
+			return domain.IPAllocation{}, conflictErr
+		}
+		if conflicts {
+			return domain.IPAllocation{}, &AddressConflictError{Address: persisted.Address}
+		}
+		return persisted, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return domain.IPAllocation{}, fmt.Errorf("load endpoint allocation: %w", err)
+	}
+
+	candidate := allocator.firstCandidate(endpointID)
+	for range allocator.usableAddresses {
+		_, err := allocator.store.IPAllocationByAddress(ctx, candidate)
+		if err == nil {
+			candidate = allocator.nextCandidate(candidate)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return domain.IPAllocation{}, fmt.Errorf("inspect loopback address %s: %w", candidate, err)
+		}
+		conflicts, err := allocator.conflicts(ctx, candidate)
+		if err != nil {
+			return domain.IPAllocation{}, err
+		}
+		if conflicts {
+			candidate = allocator.nextCandidate(candidate)
+			continue
+		}
+		return domain.IPAllocation{EndpointID: endpointID, Address: candidate, AllocationVersion: AllocationVersion, AllocatedAt: allocator.now().UTC()}, nil
+	}
+	return domain.IPAllocation{}, ErrPoolExhausted
+}
+
 func New(pool netip.Prefix, store Store, conflictDetector ConflictDetector, options ...Option) (*Allocator, error) {
 	usableAddresses, err := validatePool(pool)
 	if err != nil {

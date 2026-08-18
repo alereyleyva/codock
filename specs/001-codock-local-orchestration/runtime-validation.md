@@ -59,6 +59,40 @@ It does not establish Docker Desktop or native Linux support.
 T030 remains a host-capability gate.
 Its helper-backed macOS alias path cannot pass until the required `/32` aliases are installed.
 
+## 2026-08-18 US1 Vertical Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T041 multi-project E2E | PASS WITH INJECTED HOST ADAPTER | OrbStack ran the two fixture projects concurrently with four containers and four endpoints each. Real Compose override/lifecycle, Docker labels and inspection, PostgreSQL, Redis, Caddy routing, and TCP forwarding were used. All eight endpoint responses matched the owning project. Source checksums were unchanged, standard `docker ps` and `docker inspect` found all managed containers, and operation output contained only canonical ports. The adapter replaced only helper-managed aliases and the privileged port 80 listener with unprivileged loopback listeners. |
+| T042 external-peer isolation | PASS ON ORBSTACK | A real project was started through the same E2E path. HTTP, PostgreSQL, and Redis worked locally through loopback-only injected listeners. An Alpine container then targeted the host's non-loopback interface at each listener port, and every connection was refused. `host.docker.internal` was not used because OrbStack can forward that special gateway into host loopback. This is container-peer evidence, not a physical-LAN release test. |
+| T060 up reconciliation | PASS | Unit tests verify that Compose, Docker, resolver, HTTP, and TCP observations all finish before preparation or mutation. The E2E then exercises canonical capture, accepted-state persistence, Compose up, post-up Docker ownership and binding inspection, resolver handoff, HTTP/TCP reconciliation, reachability, and final status. Partial reachability maps to `degraded` instead of success. |
+| T061 daemon operations | PASS | State and daemon tests cover atomic generation reservation, FIFO start, semantic request-ID idempotency, conflict rejection, polling, terminal updates, and stable result mapping without upstream bindings. |
+| T062 CLI up | PASS | CLI tests cover nearest-ancestor discovery handoff, human and single-value JSON output, stderr-only progress, canonical endpoint rendering, and exit codes 0, 3, and 1 for `ready`, `degraded`, and `failed`. |
+| T063 fixtures | PASS | `test/fixtures/conflicting-ports/project-a` and `project-b` each define web 3000, API 8080, PostgreSQL 5432, and Redis 6379 with the same fixed host publications. |
+| T064 validation run | PARTIAL | Unit, contract, build, vet, race, supported integration, E2E, E2E race, and source-checksum checks passed. The unmodified full integration suite still fails its explicit T030 capability test because the helper-managed macOS aliases are absent. |
+
+Commands and outcomes:
+
+```text
+go test ./...                                                     PASS
+go test ./test/contract                                          PASS
+go test -race ./...                                               PASS
+go test -tags=integration ./...                                  FAIL: T030 capability unavailable
+go test -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1             PASS
+go test -race -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1             PASS
+go test -tags=e2e ./test/e2e                                     PASS
+go test -race -tags=e2e ./test/e2e                               PASS
+go vet ./...                                                      PASS
+go build ./cmd/codock ./cmd/codock-host-helper                   PASS
+```
+
+The first full integration attempt timed out in the FIFO-backed canonical runtime test and left its Compose child process behind.
+After removing that child, the same test passed alone in 12.46 seconds.
+A later supported-integration run, excluding only the explicit T030 capability test by command, passed in 25.59 seconds and passed under the race detector in 26.12 seconds.
+The full suite is still recorded as failed rather than treating the capability exclusion as a pass.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
@@ -90,9 +124,9 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 - Validate privileged macOS `/32` alias creation, reconciliation, and removal through the signed helper.
 - Validate low-port listener descriptor passing for HTTP port 80 and TCP ports below 1024.
 - Repeat the private control graph, config-content, and environment-backed-secret test on every supported Compose release target.
-- Add the Codock TCP proxy and validate stable `127.80.x.y:5432` endpoints, half-close behavior, and target updates after recreation.
-- Add Redis and repeat the same-port isolation test on 6379.
-- Add Caddy and validate hostname routing, streaming, WebSockets, SSE, uploads, and live route replacement.
+- Validate the implemented TCP proxy through helper-provisioned stable `127.80.x.y` addresses instead of injected listeners.
+- Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses.
+- Validate the implemented Caddy gateway through the helper-provided `127.0.0.1:80` listener rather than an unprivileged injected port.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
 - Run the repeated recovery counts and full release matrix from `quickstart.md`.
 

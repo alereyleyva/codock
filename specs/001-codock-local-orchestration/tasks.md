@@ -77,45 +77,45 @@ description: "Implementation tasks for Codock local orchestration"
 ### Validation Spikes and Tests
 
 - [X] T027 [P] [US1] Build and run the Compose `!override`, profiles, multiple-file, fixed-port, and loopback-ephemeral publication spike in test/integration/compose_override_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
-- [ ] T028 [P] [US1] Build and run the private-stream control-graph and canonical lifecycle handoff spike for include, extends, interpolation, configs, secrets, env files, and runtime paths in test/integration/compose_stream_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T028 [P] [US1] Build and run the private-stream control-graph and canonical lifecycle handoff spike for include, extends, interpolation, configs, secrets, env files, and runtime paths in test/integration/compose_stream_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T029 [P] [US1] Build and run Docker Desktop, native Linux, and rootless Docker loopback publication and rediscovery spikes in test/integration/docker_publication_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T030 [P] [US1] Build and run arbitrary Linux 127/8 bind and macOS lo0 /32 alias spikes in test/integration/loopback_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T031 [P] [US1] Build and run Caddy host routing, response streaming, request streaming, SSE, WebSocket, large-upload, and live-route replacement spikes in test/integration/http_gateway_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T032 [P] [US1] Build and run TCP half-close, PostgreSQL, and Redis forwarding spikes in test/integration/tcp_proxy_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T033 [P] [US1] Write YAML and JSON Schema parity contract tests for valid, unknown-field, duplicate-key, slug, port, kind, and compose-file fixtures in test/contract/manifest_test.go
 - [X] T034 [P] [US1] Write manifest parser fuzz tests for malformed, oversized, control-character, alias, duplicate-key, and hostile scalar inputs in internal/manifest/fuzz_test.go
-- [ ] T035 [P] [US1] Write nearest-ancestor discovery and project-root confinement tests in internal/manifest/discovery_test.go and internal/compose/control_graph_test.go
-- [ ] T036 [P] [US1] Write golden tests for canonical Compose capture, `!override` output, ownership labels, preserved settings, and rejected wildcard publications in internal/compose/override_test.go and test/contract/compose_test.go
-- [ ] T037 [P] [US1] Write deterministic hostname, canonical-port, collision, and persistent allocation tests in internal/endpoint/naming_test.go and internal/allocator/allocator_test.go
-- [ ] T038 [P] [US1] Write typed hosts, alias, listener-acquisition, descriptor-passing, generation, and peer-authorization contract tests in test/contract/host_helper_test.go
+- [X] T035 [P] [US1] Write nearest-ancestor discovery and project-root confinement tests in internal/manifest/discovery_test.go and internal/compose/control_graph_test.go
+- [X] T036 [P] [US1] Write golden tests for canonical Compose capture, `!override` output, ownership labels, preserved settings, and rejected wildcard publications in internal/compose/override_test.go and test/contract/compose_test.go
+- [X] T037 [P] [US1] Write deterministic hostname, canonical-port, collision, and persistent allocation tests in internal/endpoint/naming_test.go and internal/allocator/allocator_test.go
+- [X] T038 [P] [US1] Write typed hosts, alias, listener-acquisition, descriptor-passing, generation, and peer-authorization contract tests in test/contract/host_helper_test.go
 - [X] T039 [P] [US1] Write real Caddy gateway integration tests for exact-host routing and long-lived HTTP traffic in test/integration/http_gateway_test.go
 - [X] T040 [P] [US1] Write real PostgreSQL and Redis same-port isolation tests plus synthetic half-close tests in test/integration/tcp_proxy_test.go
-- [ ] T041 [P] [US1] Write the two-project, eight-endpoint, source-checksum, standard-inspection, and no-internal-port E2E test in test/e2e/multi_project_test.go
-- [ ] T042 [P] [US1] Write external-peer LAN isolation tests for HTTP, PostgreSQL, and Redis in test/e2e/local_only_test.go
+- [X] T041 [P] [US1] Write the two-project, eight-endpoint, source-checksum, standard-inspection, and no-internal-port E2E test in test/e2e/multi_project_test.go
+- [X] T042 [P] [US1] Write external-peer LAN isolation tests for HTTP, PostgreSQL, and Redis in test/e2e/local_only_test.go
 
 ### Implementation
 
 - [X] T043 [P] [US1] Implement nearest-ancestor `codock.yaml` discovery and canonical project identity in internal/manifest/discovery.go
 - [X] T044 [P] [US1] Implement strict typed YAML decoding, duplicate-key detection, schema-equivalent validation, and endpoint defaults in internal/manifest/loader.go and internal/manifest/validate.go
-- [ ] T045 [US1] Implement descriptor-relative no-follow capture of Compose files, includes, extends files, and interpolation env files beneath the project root in internal/compose/control_graph.go and internal/compose/open_beneath_darwin.go and internal/compose/open_beneath_linux.go
-- [ ] T046 [US1] Implement private streaming namespaces, sensitive pipe endpoints, source digest rechecks, memory cleanup, and canonical Compose JSON capture in internal/compose/stream.go and internal/compose/config.go
-- [ ] T047 [US1] Implement effective Compose semantic validation for services, ports, host networking, container names, volume names, named networks, external networks, and local contexts in internal/compose/validate.go
-- [ ] T048 [US1] Implement complete `!override` port replacement, ownership labels, volume labels, and generated-artifact recording in internal/compose/override.go
-- [ ] T049 [US1] Implement canonical-model Compose up execution with explicit project name, profiles, captured stdout/stderr, and no shell expansion in internal/compose/lifecycle.go
-- [ ] T050 [P] [US1] Implement Docker context/version validation, container and volume inspection, event subscription, label verification, and ephemeral binding discovery in internal/docker/client.go and internal/docker/events.go
+- [X] T045 [US1] Implement descriptor-relative no-follow capture of Compose files, includes, extends files, and interpolation env files beneath the project root in internal/compose/control_graph.go and internal/compose/open_beneath_darwin.go and internal/compose/open_beneath_linux.go
+- [X] T046 [US1] Implement private streaming namespaces, sensitive pipe endpoints, source digest rechecks, memory cleanup, and canonical Compose JSON capture in internal/compose/stream.go and internal/compose/config.go
+- [X] T047 [US1] Implement effective Compose semantic validation for services, ports, host networking, container names, volume names, named networks, external networks, and local contexts in internal/compose/validate.go
+- [X] T048 [US1] Implement complete `!override` port replacement, ownership labels, volume labels, and generated-artifact recording in internal/compose/override.go
+- [X] T049 [US1] Implement canonical-model Compose up execution with explicit project name, profiles, captured stdout/stderr, and no shell expansion in internal/compose/lifecycle.go
+- [X] T050 [P] [US1] Implement Docker context/version validation, container and volume inspection, event subscription, label verification, and ephemeral binding discovery in internal/docker/client.go and internal/docker/events.go
 - [X] T051 [P] [US1] Implement v1 hostname and stable address formatting rules in internal/endpoint/naming.go and internal/endpoint/format.go
-- [ ] T052 [US1] Implement hash-first persisted loopback allocation, reserved-address filtering, probes, conflict detection, and stable retention in internal/allocator/allocator.go
-- [ ] T053 [P] [US1] Implement the strict host-helper runtime server, peer authorization, generation checks, and receipt store in internal/hosthelper/server.go and internal/hosthelper/receipts.go
-- [ ] T054 [US1] Implement atomic receipt-backed hosts-block reconciliation in internal/hosthelper/hosts.go and internal/hosthelper/hosts_darwin.go and internal/hosthelper/hosts_linux.go
-- [ ] T055 [US1] Implement macOS alias reconciliation, Linux loopback verification, approved listener binding, and descriptor transfer in internal/hosthelper/loopback_darwin.go, internal/hosthelper/loopback_linux.go, internal/hosthelper/listener.go, internal/hosthelper/fd_darwin.go, and internal/hosthelper/fd_linux.go
-- [ ] T056 [US1] Implement the typed unprivileged helper client and desired-set resolver reconciliation in internal/hosthelper/client.go and internal/resolver/resolver.go
+- [X] T052 [US1] Implement hash-first persisted loopback allocation, reserved-address filtering, probes, conflict detection, and stable retention in internal/allocator/allocator.go
+- [X] T053 [P] [US1] Implement the strict host-helper runtime server, peer authorization, generation checks, and receipt store in internal/hosthelper/server.go and internal/hosthelper/receipts.go
+- [X] T054 [US1] Implement atomic receipt-backed hosts-block reconciliation in internal/hosthelper/hosts.go and internal/hosthelper/hosts_darwin.go and internal/hosthelper/hosts_linux.go
+- [X] T055 [US1] Implement macOS alias reconciliation, Linux loopback verification, approved listener binding, and descriptor transfer in internal/hosthelper/loopback_darwin.go, internal/hosthelper/loopback_linux.go, internal/hosthelper/listener.go, internal/hosthelper/fd_darwin.go, and internal/hosthelper/fd_linux.go
+- [X] T056 [US1] Implement the typed unprivileged helper client and desired-set resolver reconciliation in internal/hosthelper/client.go and internal/resolver/resolver.go
 - [X] T057 [P] [US1] Implement streaming TCP listener lifecycle, bidirectional copy, half-close, cancellation, and dynamic upstream replacement in internal/proxy/tcp/proxy.go and internal/proxy/tcp/manager.go
 - [X] T058 [P] [US1] Implement embedded Caddy startup, exact-host route reconciliation, disabled automatic HTTPS, private admin socket, and no Docker access in internal/proxy/http/gateway.go and internal/proxy/http/routes.go
-- [ ] T059 [US1] Implement project, service, endpoint, allocation, artifact, resource, and volume-claim persistence for an accepted up generation in internal/state/up.go
-- [ ] T060 [US1] Implement observe-before-act up reconciliation across Compose, Docker, aliases, resolver, HTTP routes, TCP listeners, reachability, and final status in internal/reconcile/up.go
-- [ ] T061 [US1] Implement `POST /v1/environments/up` submission, polling, idempotency, and result mapping in internal/daemon/environments.go and internal/daemon/operations.go
-- [ ] T062 [US1] Implement `codock up`, project discovery, human and JSON output, progress separation, and ready/degraded/failed exits in internal/cli/up.go and internal/cli/render.go
-- [ ] T063 [P] [US1] Create conflicting-port HTTP, PostgreSQL, and Redis fixture projects in test/fixtures/conflicting-ports/project-a and test/fixtures/conflicting-ports/project-b
+- [X] T059 [US1] Implement project, service, endpoint, allocation, artifact, resource, and volume-claim persistence for an accepted up generation in internal/state/up.go
+- [X] T060 [US1] Implement observe-before-act up reconciliation across Compose, Docker, aliases, resolver, HTTP routes, TCP listeners, reachability, and final status in internal/reconcile/up.go
+- [X] T061 [US1] Implement `POST /v1/environments/up` submission, polling, idempotency, and result mapping in internal/daemon/environments.go and internal/daemon/operations.go
+- [X] T062 [US1] Implement `codock up`, project discovery, human and JSON output, progress separation, and ready/degraded/failed exits in internal/cli/up.go and internal/cli/render.go
+- [X] T063 [P] [US1] Create conflicting-port HTTP, PostgreSQL, and Redis fixture projects in test/fixtures/conflicting-ports/project-a and test/fixtures/conflicting-ports/project-b
 - [ ] T064 [US1] Run the full US1 contract, integration, E2E, race, and source-checksum suite and record supported-host evidence in specs/001-codock-local-orchestration/runtime-validation.md
 
 **Checkpoint**: User Story 1 passes independently on one supported macOS host and one supported Linux host with all eight endpoints isolated and source files unchanged.

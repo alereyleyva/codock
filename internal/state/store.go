@@ -100,6 +100,33 @@ func (store *Store) Installation(ctx context.Context, id domain.ID) (domain.Inst
 	return installation, err
 }
 
+func (store *Store) EnsureInstallation(ctx context.Context, installation domain.Installation) error {
+	if err := installation.Validate(); err != nil {
+		return err
+	}
+	return store.Transaction(ctx, func(tx *Store) error {
+		var existingID domain.ID
+		err := tx.queryRow(ctx, `SELECT id FROM installations LIMIT 1`).Scan(&existingID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tx.CreateInstallation(ctx, installation)
+		}
+		if err != nil {
+			return err
+		}
+		if existingID != installation.ID {
+			return errors.New("state database belongs to another installation")
+		}
+		existing, err := tx.Installation(ctx, existingID)
+		if err != nil {
+			return err
+		}
+		if existing.OwnerUID != installation.OwnerUID || existing.Domain != installation.Domain || existing.LoopbackCIDR != installation.LoopbackCIDR {
+			return errors.New("retained installation settings do not match the daemon")
+		}
+		return nil
+	})
+}
+
 func encodeTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }

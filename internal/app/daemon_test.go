@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alereyleyva/codock/internal/daemon"
+	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/platform"
 	"github.com/alereyleyva/codock/internal/state"
 )
@@ -29,6 +30,12 @@ func TestRunDaemonOwnsLifecycle(t *testing.T) {
 	client := dialDaemon(t, paths.DaemonSocket, done)
 	if info := client.Info(); !strings.HasPrefix(info.InstallationID, "codock-") || info.DaemonVersion != "test" {
 		t.Fatalf("handshake info = %+v", info)
+	}
+	var accepted daemon.OperationAcceptedResponse
+	err := client.Do(context.Background(), "POST", "/environments/up", daemon.UpRequest{}, &accepted)
+	var problem *domain.Problem
+	if !errors.As(err, &problem) || problem.Code != domain.ErrorCodeInvalidArgument {
+		t.Fatalf("environment handler error = %v, want invalid_argument", err)
 	}
 	client.Close()
 

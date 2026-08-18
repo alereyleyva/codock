@@ -60,6 +60,25 @@ func TestAllocateUsesDeterministicHashAndPersistsSelection(t *testing.T) {
 	}
 }
 
+func TestSelectChoosesStableAllocationWithoutPersisting(t *testing.T) {
+	store := newMemoryStore()
+	allocatedAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	allocator, err := New(netip.MustParsePrefix("127.80.0.0/24"), store, nil, WithClock(func() time.Time { return allocatedAt }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allocation, err := allocator.Select(context.Background(), "endpoint-pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocation.EndpointID != "endpoint-pending" || !allocation.Address.IsValid() || !allocation.AllocatedAt.Equal(allocatedAt) {
+		t.Fatalf("selection = %#v", allocation)
+	}
+	if store.createCount != 0 {
+		t.Fatalf("selection persisted %d allocations", store.createCount)
+	}
+}
+
 func TestAllocateSurvivesStateStoreRestart(t *testing.T) {
 	ctx := context.Background()
 	pool := netip.MustParsePrefix("127.80.0.0/24")

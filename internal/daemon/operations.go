@@ -1,0 +1,28 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+func (client *Client) SubmitUp(ctx context.Context, request UpRequest) (OperationAcceptedResponse, error) {
+	var accepted OperationAcceptedResponse
+	if err := client.Do(ctx, http.MethodPost, "/environments/up", request, &accepted); err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	return accepted, nil
+}
+
+func (client *Client) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
+	if strings.TrimSpace(operationID) == "" || strings.Contains(operationID, "/") {
+		return OperationResponse{}, errors.New("operation ID is invalid")
+	}
+	var operation OperationResponse
+	if err := client.Do(ctx, http.MethodGet, "/operations/"+url.PathEscape(operationID), nil, &operation); err != nil {
+		return OperationResponse{}, err
+	}
+	return operation, nil
+}
