@@ -45,7 +45,7 @@ description: "Implementation tasks for Codock local orchestration"
 ### Tests
 
 - [X] T011 [P] Write table-driven domain state-transition and invariant tests in internal/domain/model_test.go
-- [ ] T012 [P] Write migration, constraint, transaction-boundary, and crash-reopen tests for every data-model entity in internal/state/migrations_test.go and internal/state/store_test.go
+- [X] T012 [P] Write migration, constraint, transaction-boundary, and crash-reopen tests for every data-model entity in internal/state/migrations_test.go and internal/state/store_test.go
 - [ ] T013 [P] Write private path, mode, umask, symlink, and singleton-lock tests for macOS and Linux in internal/platform/paths_test.go and internal/daemon/lock_test.go
 - [ ] T014 [P] Write daemon handshake, strict JSON, request-limit, timeout, socket-mode, and incompatible-protocol contract tests in test/contract/daemon_handshake_test.go
 
@@ -54,9 +54,9 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T015 [P] Implement installation, project, environment, service, endpoint, allocation, operation, resource, volume, artifact, receipt, and tombstone domain types in internal/domain/model.go
 - [X] T016 [P] Implement typed public problems, error codes, remediation fields, and credential-safe wrapping in internal/domain/problem.go
 - [X] T017 [P] Implement local structured logging, sensitive-field rejection, and message redaction in internal/logging/logger.go and internal/logging/redact.go
-- [ ] T018 Implement the complete initial SQLite schema, indexes, constraints, and triggers in internal/state/migrations/0001_initial.sql and internal/state/migrations.go
-- [ ] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
-- [ ] T020 Implement transactional repositories for all foundational entities in internal/state/store.go, internal/state/projects.go, internal/state/environments.go, internal/state/endpoints.go, internal/state/operations.go, and internal/state/resources.go
+- [X] T018 Implement the complete initial SQLite schema, indexes, constraints, and triggers in internal/state/migrations/0001_initial.sql and internal/state/migrations.go
+- [X] T019 Implement SQLite startup with foreign keys, WAL, synchronous FULL, busy timeout, transactional migrations, and single-daemon ownership in internal/state/database.go
+- [X] T020 Implement transactional repositories for all foundational entities in internal/state/store.go, internal/state/projects.go, internal/state/environments.go, internal/state/endpoints.go, internal/state/operations.go, and internal/state/resources.go
 - [X] T021 [P] Implement secure XDG and macOS config, state, runtime, generated-artifact, and socket paths in internal/platform/paths.go, internal/platform/darwin/paths.go, and internal/platform/linux/paths.go
 - [ ] T022 Implement private-directory creation, `umask 077`, socket cleanup, and process singleton locking in internal/daemon/runtime.go and internal/daemon/lock.go
 - [ ] T023 [P] Implement strict versioned daemon request, response, operation, endpoint, diagnostic, and error DTOs in internal/daemon/protocol.go

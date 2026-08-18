@@ -1,0 +1,130 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"github.com/alereyleyva/codock/internal/domain"
+)
+
+func (store *Store) CreateManagedResource(ctx context.Context, resource domain.ManagedResource) error {
+	if err := resource.Validate(); err != nil {
+		return err
+	}
+	metadata, err := encodeJSON(resource.Metadata)
+	if err != nil {
+		return err
+	}
+	return store.exec(ctx, `INSERT INTO managed_resources (id, installation_id, environment_id, kind, provider, external_id, ownership_token, desired_generation, metadata, created_at, last_observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		resource.ID, resource.InstallationID, nullableID(resource.EnvironmentID), resource.Kind, resource.Provider, resource.ExternalID, resource.OwnershipToken, resource.DesiredGeneration, metadata, encodeTime(resource.CreatedAt), encodeTime(resource.LastObservedAt))
+}
+
+func (store *Store) ManagedResource(ctx context.Context, id domain.ID) (domain.ManagedResource, error) {
+	var resource domain.ManagedResource
+	var environmentID sql.NullString
+	var metadata, createdAt, observedAt string
+	err := store.queryRow(ctx, `SELECT id, installation_id, environment_id, kind, provider, external_id, ownership_token, desired_generation, metadata, created_at, last_observed_at FROM managed_resources WHERE id = ?`, id).Scan(
+		&resource.ID, &resource.InstallationID, &environmentID, &resource.Kind, &resource.Provider, &resource.ExternalID, &resource.OwnershipToken, &resource.DesiredGeneration, &metadata, &createdAt, &observedAt)
+	if err != nil {
+		return resource, err
+	}
+	resource.EnvironmentID = domain.ID(environmentID.String)
+	if err := json.Unmarshal([]byte(metadata), &resource.Metadata); err != nil {
+		return resource, err
+	}
+	if resource.CreatedAt, err = decodeTime(createdAt); err != nil {
+		return resource, err
+	}
+	resource.LastObservedAt, err = decodeTime(observedAt)
+	return resource, err
+}
+
+func (store *Store) CreateVolumeClaim(ctx context.Context, claim domain.VolumeClaim) error {
+	if err := claim.Validate(); err != nil {
+		return err
+	}
+	return store.exec(ctx, `INSERT INTO volume_claims (id, environment_id, compose_key, docker_volume_id, class, ownership_token, created_at, last_observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		claim.ID, claim.EnvironmentID, claim.ComposeKey, nullableString(claim.DockerVolumeID), claim.Class, nullableString(claim.OwnershipToken), encodeTime(claim.CreatedAt), encodeTime(claim.LastObservedAt))
+}
+
+func (store *Store) VolumeClaim(ctx context.Context, id domain.ID) (domain.VolumeClaim, error) {
+	var claim domain.VolumeClaim
+	var dockerVolumeID, ownershipToken sql.NullString
+	var createdAt, observedAt string
+	err := store.queryRow(ctx, `SELECT id, environment_id, compose_key, docker_volume_id, class, ownership_token, created_at, last_observed_at FROM volume_claims WHERE id = ?`, id).Scan(
+		&claim.ID, &claim.EnvironmentID, &claim.ComposeKey, &dockerVolumeID, &claim.Class, &ownershipToken, &createdAt, &observedAt)
+	if err != nil {
+		return claim, err
+	}
+	claim.DockerVolumeID = dockerVolumeID.String
+	claim.OwnershipToken = ownershipToken.String
+	if claim.CreatedAt, err = decodeTime(createdAt); err != nil {
+		return claim, err
+	}
+	claim.LastObservedAt, err = decodeTime(observedAt)
+	return claim, err
+}
+
+func (store *Store) CreateGeneratedArtifact(ctx context.Context, artifact domain.GeneratedArtifact) error {
+	if err := artifact.Validate(); err != nil {
+		return err
+	}
+	return store.exec(ctx, `INSERT INTO generated_artifacts (id, environment_id, kind, path, content_digest, generation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		artifact.ID, artifact.EnvironmentID, artifact.Kind, artifact.Path, artifact.ContentDigest, artifact.Generation, encodeTime(artifact.CreatedAt))
+}
+
+func (store *Store) GeneratedArtifact(ctx context.Context, id domain.ID) (domain.GeneratedArtifact, error) {
+	var artifact domain.GeneratedArtifact
+	var createdAt string
+	err := store.queryRow(ctx, `SELECT id, environment_id, kind, path, content_digest, generation, created_at FROM generated_artifacts WHERE id = ?`, id).Scan(
+		&artifact.ID, &artifact.EnvironmentID, &artifact.Kind, &artifact.Path, &artifact.ContentDigest, &artifact.Generation, &createdAt)
+	if err != nil {
+		return artifact, err
+	}
+	artifact.CreatedAt, err = decodeTime(createdAt)
+	return artifact, err
+}
+
+func (store *Store) CreateHostChangeReceipt(ctx context.Context, receipt domain.HostChangeReceipt) error {
+	if err := receipt.Validate(); err != nil {
+		return err
+	}
+	return store.exec(ctx, `INSERT INTO host_change_receipts (id, installation_id, kind, receipt_id, generation, observed_digest, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		receipt.ID, receipt.InstallationID, receipt.Kind, receipt.ReceiptID, receipt.Generation, receipt.ObservedDigest, encodeTime(receipt.UpdatedAt))
+}
+
+func (store *Store) HostChangeReceipt(ctx context.Context, id domain.ID) (domain.HostChangeReceipt, error) {
+	var receipt domain.HostChangeReceipt
+	var updatedAt string
+	err := store.queryRow(ctx, `SELECT id, installation_id, kind, receipt_id, generation, observed_digest, updated_at FROM host_change_receipts WHERE id = ?`, id).Scan(
+		&receipt.ID, &receipt.InstallationID, &receipt.Kind, &receipt.ReceiptID, &receipt.Generation, &receipt.ObservedDigest, &updatedAt)
+	if err != nil {
+		return receipt, err
+	}
+	receipt.UpdatedAt, err = decodeTime(updatedAt)
+	return receipt, err
+}
+
+func (store *Store) CreateEnvironmentTombstone(ctx context.Context, tombstone domain.EnvironmentTombstone) error {
+	if err := tombstone.Validate(); err != nil {
+		return err
+	}
+	return store.exec(ctx, `INSERT INTO environment_tombstones (id, installation_id, project_slug, environment_name, root_path, compose_project_name, forget_operation_id, ownership_digest, forgotten_at, retain_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tombstone.ID, tombstone.InstallationID, tombstone.ProjectSlug, tombstone.EnvironmentName, tombstone.RootPath, tombstone.ComposeProjectName, tombstone.ForgetOperationID, tombstone.OwnershipDigest, encodeTime(tombstone.ForgottenAt), encodeTime(tombstone.RetainUntil))
+}
+
+func (store *Store) EnvironmentTombstone(ctx context.Context, id domain.ID) (domain.EnvironmentTombstone, error) {
+	var tombstone domain.EnvironmentTombstone
+	var forgottenAt, retainUntil string
+	err := store.queryRow(ctx, `SELECT id, installation_id, project_slug, environment_name, root_path, compose_project_name, forget_operation_id, ownership_digest, forgotten_at, retain_until FROM environment_tombstones WHERE id = ?`, id).Scan(
+		&tombstone.ID, &tombstone.InstallationID, &tombstone.ProjectSlug, &tombstone.EnvironmentName, &tombstone.RootPath, &tombstone.ComposeProjectName, &tombstone.ForgetOperationID, &tombstone.OwnershipDigest, &forgottenAt, &retainUntil)
+	if err != nil {
+		return tombstone, err
+	}
+	if tombstone.ForgottenAt, err = decodeTime(forgottenAt); err != nil {
+		return tombstone, err
+	}
+	tombstone.RetainUntil, err = decodeTime(retainUntil)
+	return tombstone, err
+}

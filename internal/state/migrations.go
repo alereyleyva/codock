@@ -1,0 +1,70 @@
+package state
+
+import (
+	"context"
+	"embed"
+	"fmt"
+)
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+type migration struct {
+	version int
+	sql     string
+}
+
+func migrations() ([]migration, error) {
+	initial, err := migrationFiles.ReadFile("migrations/0001_initial.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read initial migration: %w", err)
+	}
+	return []migration{{version: 1, sql: string(initial)}}, nil
+}
+
+func (store *Store) migrate(ctx context.Context) error {
+	if _, err := store.db.ExecContext(ctx, `
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        ) STRICT
+    `); err != nil {
+		return fmt.Errorf("create migration ledger: %w", err)
+	}
+	available, err := migrations()
+	if err != nil {
+		return err
+	}
+	for _, next := range available {
+		if err := store.applyMigration(ctx, next); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (store *Store) applyMigration(ctx context.Context, next migration) error {
+	var applied int
+	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations WHERE version = ?`, next.version).Scan(&applied); err != nil {
+		return fmt.Errorf("inspect migration %d: %w", next.version, err)
+	}
+	if applied != 0 {
+		return nil
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %d: %w", next.version, err)
+	}
+	if _, err := tx.ExecContext(ctx, next.sql); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("apply migration %d: %w", next.version, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, next.version, encodeTime(timeNow())); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("record migration %d: %w", next.version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %d: %w", next.version, err)
+	}
+	return nil
+}
