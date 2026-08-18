@@ -50,14 +50,14 @@ It does not establish Docker Desktop or native Linux support.
 | Task | Result | Current-host evidence |
 |---|---|---|
 | T027 Compose override | PASS | Compose 5.1.2 replaced fixed ports across profiles and multiple files; two OrbStack projects received distinct `127.0.0.1` ephemeral ports and source checksums stayed unchanged |
-| T028 private control streams | BLOCKED | Include, extends, interpolation, and environment files worked through FIFOs, but Compose bind-mounted config and secret FIFOs instead of snapshotting their contents; temporary regular files were required |
+| T028 private control streams | PASS | Compose 5.1.2 consumed six FIFO-backed include, extends, interpolation, and service environment inputs plus a canonical lifecycle stream; config `content` and an environment-backed secret ran after both original runtime files were removed, with no Codock credential file; the production adapter also passed canonical `up --wait` and `down` |
 | T029 Docker publication | PASS | OrbStack Engine 29.4.0 changed a PostgreSQL binding from `127.0.0.1:32789` to `127.0.0.1:32790` after recreation; protocol access moved to the new binding and non-loopback interfaces refused it |
 | T030 platform loopback | BLOCKED | macOS arm64 returned `EADDRNOTAVAIL` for unaliased `127.80.1.10` and `127.80.1.11`; the required helper-backed `/32` aliases are not installed, so the positive bind path cannot run |
 | T031 embedded Caddy | PASS | Exact hosts, bidirectional streaming, SSE, WebSocket, an 8 MB upload, and live route replacement passed under `-race` on an unprivileged loopback listener |
 | T032 TCP forwarding | PASS | Synthetic half-close plus real PostgreSQL 16 and Redis 7 protocol traffic passed through the test proxy under `-race` |
 
-T028 and T030 remain implementation gates.
-Their dependent production tasks cannot be treated as approved until the private config/secret handoff and helper-backed macOS alias path pass without a skipped capability.
+T030 remains a host-capability gate.
+Its helper-backed macOS alias path cannot pass until the required `/32` aliases are installed.
 
 ## Conclusions
 
@@ -79,9 +79,9 @@ The host tests also confirm two privileged-operation assumptions:
 
 The host helper and descriptor-passing design remain required.
 
-Compose accepts a control document through a named pipe for both model rendering and lifecycle operations.
-This validates the basic mechanism behind the private-stream handoff.
-It does not yet validate the complete include, extends, environment-file, config, secret, and path-rebasing graph.
+Compose accepts the full control graph and canonical lifecycle model through named pipes.
+Runtime configs work as canonical config `content`, and runtime secrets work as environment-backed Compose secrets.
+OrbStack does not support config or secret FIFOs because it bind-mounts those sources instead of snapshotting them.
 
 ## Remaining Gates
 
@@ -89,7 +89,7 @@ It does not yet validate the complete include, extends, environment-file, config
 - Run on every supported native Linux family and rootless Docker configuration.
 - Validate privileged macOS `/32` alias creation, reconciliation, and removal through the signed helper.
 - Validate low-port listener descriptor passing for HTTP port 80 and TCP ports below 1024.
-- Validate the complete private-stream Compose control graph, including include, extends, interpolation files, configs, secrets, and runtime path rebasing.
+- Repeat the private control graph, config-content, and environment-backed-secret test on every supported Compose release target.
 - Add the Codock TCP proxy and validate stable `127.80.x.y:5432` endpoints, half-close behavior, and target updates after recreation.
 - Add Redis and repeat the same-port isolation test on 6379.
 - Add Caddy and validate hostname routing, streaming, WebSockets, SSE, uploads, and live route replacement.

@@ -187,12 +187,10 @@ secrets:
 		t.Fatalf("create private lifecycle directory: %v", err)
 	}
 	lifecycleComposePath := filepath.Join(lifecycleRoot, "canonical.json")
-	lifecycleConfigPath := filepath.Join(lifecycleRoot, "probe.sh")
-	lifecycleSecretPath := filepath.Join(lifecycleRoot, "probe.secret")
-	writePrivateFile(t, lifecycleConfigPath, []byte(probeScript))
-	writePrivateFile(t, lifecycleSecretPath, secretContent)
-	setCanonicalString(t, model, []string{"configs", "probe-script", "file"}, lifecycleConfigPath)
-	setCanonicalString(t, model, []string{"secrets", "probe-secret", "file"}, lifecycleSecretPath)
+	deleteCanonicalValue(t, model, []string{"configs", "probe-script", "file"})
+	setCanonicalString(t, model, []string{"configs", "probe-script", "content"}, strings.ReplaceAll(probeScript, "$", "$$"))
+	deleteCanonicalValue(t, model, []string{"secrets", "probe-secret", "file"})
+	setCanonicalString(t, model, []string{"secrets", "probe-secret", "environment"}, "CODOCK_T028_SECRET")
 	lifecycleJSON, err := json.Marshal(model)
 	if err != nil {
 		t.Fatalf("encode in-memory canonical lifecycle model: %v", err)
@@ -201,9 +199,10 @@ secrets:
 	lifecycleStreams := []composeStream{
 		{path: lifecycleComposePath, data: lifecycleJSON},
 	}
-	_, upStderr, err := runComposeWithStreams(
+	_, upStderr, err := runComposeWithStreamsAndEnvironment(
 		ctx,
 		lifecycleStreams,
+		map[string]string{"CODOCK_T028_SECRET": string(secretContent)},
 		"--project-directory", projectRoot,
 		"--project-name", projectName,
 		"--file", lifecycleComposePath,
@@ -212,7 +211,7 @@ secrets:
 	if err != nil {
 		t.Fatalf("run lifecycle from canonical model and runtime streams: %v: %s", err, redact(upStderr, envCredential, string(secretContent)))
 	}
-	t.Log("canonical lifecycle up completed with private config and secret runtime paths")
+	t.Log("canonical lifecycle up completed with config content and an environment-backed secret")
 
 	downRoot := filepath.Join(projectRoot, "private-down")
 	if err := os.Mkdir(downRoot, 0o700); err != nil {
@@ -245,10 +244,14 @@ secrets:
 	}
 
 	assertDockerProjectAbsent(t, ctx, projectName)
-	t.Logf("T028 PARTIAL: Docker Compose %s consumed 6 private control streams and handed the canonical model to up/down, but config and secret inputs required private temporary files under %s", strings.TrimSpace(string(composeVersion)), runtimeRoot)
+	t.Logf("T028 PASS: Docker Compose %s consumed 6 private control streams and a canonical lifecycle stream; config content and the environment-backed secret required no Codock credential files", strings.TrimSpace(string(composeVersion)))
 }
 
 func runComposeWithStreams(ctx context.Context, streams []composeStream, args ...string) ([]byte, string, error) {
+	return runComposeWithStreamsAndEnvironment(ctx, streams, nil, args...)
+}
+
+func runComposeWithStreamsAndEnvironment(ctx context.Context, streams []composeStream, environment map[string]string, args ...string) ([]byte, string, error) {
 	writers := make([]composeStreamWriter, 0, len(streams))
 	for _, stream := range streams {
 		if err := syscall.Mkfifo(stream.path, 0o600); err != nil {
@@ -260,6 +263,9 @@ func runComposeWithStreams(ctx context.Context, streams []composeStream, args ..
 	}
 
 	command := exec.CommandContext(ctx, "docker", append([]string{"compose"}, args...)...)
+	if environment != nil {
+		command.Env = append(os.Environ(), environmentEntries(environment)...)
+	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -273,6 +279,14 @@ func runComposeWithStreams(ctx context.Context, streams []composeStream, args ..
 		return stdout.Bytes(), stderr.String(), streamErr
 	}
 	return stdout.Bytes(), stderr.String(), nil
+}
+
+func environmentEntries(environment map[string]string) []string {
+	entries := make([]string, 0, len(environment))
+	for name, value := range environment {
+		entries = append(entries, name+"="+value)
+	}
+	return entries
 }
 
 func finishComposeStreamWriters(writers []composeStreamWriter) error {
@@ -359,6 +373,12 @@ func setCanonicalString(t *testing.T, model map[string]any, path []string, value
 	t.Helper()
 	parent := canonicalObject(t, model, path[:len(path)-1])
 	parent[path[len(path)-1]] = value
+}
+
+func deleteCanonicalValue(t *testing.T, model map[string]any, path []string) {
+	t.Helper()
+	parent := canonicalObject(t, model, path[:len(path)-1])
+	delete(parent, path[len(path)-1])
 }
 
 func canonicalValue(t *testing.T, model map[string]any, path []string) any {

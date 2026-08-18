@@ -105,11 +105,14 @@ Apply the same boundary to conventional Compose discovery.
 Open each selected source beneath the canonical project root with descriptor-relative, no-follow operations, verify it is a regular file, and hold its bytes only in daemon memory for the operation.
 Recursively inspect the static Compose control graph for top-level `include` entries, include environment/project-directory values, service `extends.file` references, and service interpolation `env_file` inputs.
 Every control path must be static, project-relative, free of parent traversal, and opened beneath the same project root; dynamic interpolation in a control path is rejected with a corrective error.
-Provide the captured control graph to the first `docker compose config` call through a private mirrored namespace whose nodes stream validated in-memory bytes and whose included-project discovery inputs are explicit.
+Provide the captured control graph to the first `docker compose config` call through a private mirrored FIFO namespace whose nodes stream validated in-memory bytes and whose included-project discovery inputs are explicit.
 Read project and included-project `.env` inputs into memory through the same boundary and disable all automatic environment-file discovery and Compose input override variables.
 Compose renders the canonical, interpolated, path-resolved model to a captured memory stream.
 Codock remaps private-namespace runtime paths back to their validated original project paths, applies its generated ownership and port changes in memory, validates the final model, and streams that canonical model through a private pipe to lifecycle commands.
-Credential-bearing `env_file`, config, and secret file inputs are streamed through private pipe endpoints referenced by the canonical model rather than copied into Codock files.
+Convert captured file-backed configs to Compose config `content` in the canonical model.
+Convert file-backed secrets to Compose environment sources and pass their values only in the lifecycle process environment.
+Reject secret files larger than 128 KiB or containing NUL bytes because process environments cannot carry them safely.
+This avoids the runtime bind-mount behavior that makes config and secret FIFOs unusable with OrbStack.
 Other application runtime paths, such as build contexts and bind mounts, retain ordinary Compose semantics; Codock does not execute them through a shell or grant them authority beyond the Docker access the current user already has.
 Never persist source Compose bytes, `.env` bytes, interpolated Compose output, or Compose subprocess output that can contain credentials.
 Pipe nodes and sensitive buffers are removed or cleared on completion and startup recovery, and no sensitive subprocess stream reaches logs or normal output.
@@ -118,7 +121,7 @@ Recheck source identity and digest after rendering to detect concurrent edits an
 **Rationale**: Schema syntax checks and pathname validation cannot prevent a swap before Compose reopens the path.
 Compose never receives a user-controlled Compose pathname, so a later replacement cannot change the configuration it applies.
 The canonical in-memory handoff ensures lifecycle commands do not reopen Compose control files, while runtime project inputs keep their documented Compose behavior.
-Pipe endpoints avoid storing source or interpolated credentials in Codock-private files.
+FIFO control endpoints, config content, and environment-backed secrets avoid storing source or interpolated credentials in Codock-private files.
 The daemon has Docker authority and must not let project-controlled manifest paths select configuration outside the discovered project boundary.
 
 **Alternatives considered**:

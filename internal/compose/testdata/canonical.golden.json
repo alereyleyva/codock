@@ -1,0 +1,1 @@
+{"name":"project","networks":{"default":{"name":"project_default"}},"services":{"api":{"environment":{"PRESERVED":"value"},"image":"busybox:1.37","profiles":["dev"]}}}

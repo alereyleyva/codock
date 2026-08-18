@@ -1,0 +1,23 @@
+services:
+  api:
+    labels:
+      dev.codock.environment: environment-1
+      dev.codock.generation: "7"
+      dev.codock.installation: installation-1
+      dev.codock.managed: "true"
+    ports: !override
+      - target: 9090
+        published: "19090"
+        host_ip: 127.0.0.1
+        protocol: tcp
+        mode: host
+      - target: 8080
+        host_ip: 127.0.0.1
+        protocol: tcp
+        mode: ingress
+volumes:
+  data:
+    labels:
+      dev.codock.environment: environment-1
+      dev.codock.installation: installation-1
+      dev.codock.volume-token: volume-token
