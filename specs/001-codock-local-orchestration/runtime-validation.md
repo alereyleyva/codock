@@ -93,6 +93,51 @@ After removing that child, the same test passed alone in 12.46 seconds.
 A later supported-integration run, excluding only the explicit T030 capability test by command, passed in 25.59 seconds and passed under the race detector in 26.12 seconds.
 The full suite is still recorded as failed rather than treating the capability exclusion as a pass.
 
+## 2026-08-18 US2 Parallel Environments
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T065-T067 identity and queue units | PASS | Tests cover explicit-over-default environment selection, strict slugs, main and non-main hostnames, deterministic length-bounded Compose names, durable generation reservation across database reopen, request-ID semantics, one running operation per environment, FIFO execution, bounded concurrency, and startup resume. |
+| T068 identity conflicts | PASS | Integration tests reject retained logical identity, Compose project name, and endpoint hostname conflicts. Typed errors include both the retained root and requested root. |
+| T069 daemon environment contract | PASS | Explicit `feature-auth` targeting, generation envelopes, idempotent duplicate request IDs, divergent request-ID conflicts, strict JSON, and invalid environment rejection passed. |
+| T070 multi-environment E2E | PASS WITH INJECTED HOST ADAPTER | OrbStack ran `payments/main` and `payments/feature-auth` concurrently from separate fixture roots. Each environment had a distinct Compose project, three containers, one network, two named volumes, three hostnames, PostgreSQL rows, and Redis values. The adapter used unprivileged loopback listeners instead of helper-provisioned addresses and port 80. |
+| T073-T075 durable workers | PASS | Accepted generations are committed with identity and hostname claims before wakeup. A running generation is selected before queued work after restart, while unrelated environment workers run concurrently under a global bound. |
+| T079 repeated acceptance | PASS ON CURRENT HOST | The final Docker-backed run completed 20 of 20 trials in 517.254 seconds. Every trial started both environments concurrently and checked Compose resources plus bounded PostgreSQL and Redis endpoint convergence and data isolation. |
+
+The first 20-trial attempt passed 18 trials and failed two during early Compose reconciliation.
+Diagnostic reruns found that a FIFO writer could append the generated override twice while Compose still held one reader, producing duplicate `services` keys.
+`internal/compose/stream_test.go` now reproduces that failure, and the stream writer waits for the current reader to close before serving another read.
+The Compose stream and canonical lifecycle integration tests then passed three consecutive runs.
+
+One supported-integration attempt also hit the previously observed cleanup-time `broken pipe` after Compose had removed its resources.
+That attempt remains a failure.
+A clean rerun passed, and the final post-fix supported integration run passed in 24.262 seconds.
+
+Commands and outcomes:
+
+```text
+go test ./...                                                        PASS
+go test -race ./...                                                  PASS
+go test ./internal/domain ./internal/endpoint ./internal/state \
+  ./internal/reconcile ./internal/cli ./internal/daemon \
+  ./test/contract -count=20                                         PASS
+go test -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1                PASS after one failed cleanup-time attempt
+go test -race -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1                PASS
+go test -tags=e2e ./test/e2e -count=1                                PASS
+go test -race -tags=e2e ./test/e2e -count=1                          PASS
+go test -tags=e2e ./test/e2e \
+  -run '^TestMainAndFeatureEnvironmentIsolationAndConcurrency$' \
+  -count=20                                                          PASS, 20/20, 517.254s
+go vet ./...                                                         PASS
+go build ./cmd/codock ./cmd/codock-host-helper                      PASS
+```
+
+This is OrbStack and injected-host evidence only.
+It does not validate Docker Desktop, native or rootless Linux, helper-managed macOS aliases, privileged listener transfer, physical-LAN isolation, or release-platform parity.
+T029, T030, and T064 remain open for those missing capabilities and hosts.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

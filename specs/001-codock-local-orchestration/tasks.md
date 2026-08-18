@@ -130,24 +130,24 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Tests
 
-- [ ] T065 [P] [US2] Write environment-name precedence, default-main, slug, hostname, and Compose-project-name tests in internal/domain/identity_test.go and internal/endpoint/naming_environment_test.go
-- [ ] T066 [P] [US2] Write durable generation reservation, request idempotency, FIFO, and one-running-operation constraint tests in internal/state/operation_queue_test.go
-- [ ] T067 [P] [US2] Write worker tests proving unrelated environments run concurrently and same-environment mutations run in accepted order in internal/reconcile/workers_test.go
-- [ ] T068 [P] [US2] Write project-root, logical-identity, Compose-name, and hostname collision tests in test/integration/environment_conflict_test.go
-- [ ] T069 [P] [US2] Write daemon API contract tests for explicit environments, generation envelopes, duplicate request IDs, and exact targeting in test/contract/daemon_environments_test.go
-- [ ] T070 [P] [US2] Write the main/feature-auth endpoint, network, container, volume, data-isolation, and concurrency E2E test in test/e2e/multi_environment_test.go
+- [X] T065 [P] [US2] Write environment-name precedence, default-main, slug, hostname, and Compose-project-name tests in internal/domain/identity_test.go and internal/endpoint/naming_environment_test.go
+- [X] T066 [P] [US2] Write durable generation reservation, request idempotency, FIFO, and one-running-operation constraint tests in internal/state/operation_queue_test.go
+- [X] T067 [P] [US2] Write worker tests proving unrelated environments run concurrently and same-environment mutations run in accepted order in internal/reconcile/workers_test.go
+- [X] T068 [P] [US2] Write project-root, logical-identity, Compose-name, and hostname collision tests in test/integration/environment_conflict_test.go
+- [X] T069 [P] [US2] Write daemon API contract tests for explicit environments, generation envelopes, duplicate request IDs, and exact targeting in test/contract/daemon_environments_test.go
+- [X] T070 [P] [US2] Write the main/feature-auth endpoint, network, container, volume, data-isolation, and concurrency E2E test in test/e2e/multi_environment_test.go
 
 ### Implementation
 
-- [ ] T071 [P] [US2] Implement default and explicit environment identity plus deterministic collision-resistant Compose project naming in internal/domain/identity.go
-- [ ] T072 [US2] Enforce retained logical identity, Compose project name, and endpoint hostname uniqueness with conflict-location reporting in internal/state/identities.go
-- [ ] T073 [US2] Implement transactional generation reservation, semantic request fingerprints, idempotent request lookup, and FIFO queue selection in internal/state/operation_queue.go
-- [ ] T074 [US2] Implement bounded global concurrency and one durable FIFO worker per environment in internal/reconcile/workers.go
-- [ ] T075 [US2] Resume running operations and queued generations in order during daemon startup in internal/reconcile/resume.go
-- [ ] T076 [US2] Propagate explicit environment selection through manifest requests, Compose project names, endpoint derivation, and up reconciliation in internal/reconcile/environment.go
-- [ ] T077 [US2] Add `--env` parsing, defaulting, validation, and targeting to up, down, and endpoint command definitions in internal/cli/commands.go
-- [ ] T078 [P] [US2] Create same-project main and feature-auth fixtures with isolated database and cache data in test/fixtures/multi-environment/main and test/fixtures/multi-environment/feature-auth
-- [ ] T079 [US2] Run the US2 unit, contract, integration, E2E, and race suites for 20 repeated environments and record collision and concurrency evidence in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T071 [P] [US2] Implement default and explicit environment identity plus deterministic collision-resistant Compose project naming in internal/domain/identity.go
+- [X] T072 [US2] Enforce retained logical identity, Compose project name, and endpoint hostname uniqueness with conflict-location reporting in internal/state/identities.go
+- [X] T073 [US2] Implement transactional generation reservation, semantic request fingerprints, idempotent request lookup, and FIFO queue selection in internal/state/operation_queue.go
+- [X] T074 [US2] Implement bounded global concurrency and one durable FIFO worker per environment in internal/reconcile/workers.go
+- [X] T075 [US2] Resume running operations and queued generations in order during daemon startup in internal/reconcile/resume.go
+- [X] T076 [US2] Propagate explicit environment selection through manifest requests, Compose project names, endpoint derivation, and up reconciliation in internal/reconcile/environment.go
+- [X] T077 [US2] Add `--env` parsing, defaulting, validation, and targeting to up, down, and endpoint command definitions in internal/cli/commands.go
+- [X] T078 [P] [US2] Create same-project main and feature-auth fixtures with isolated database and cache data in test/fixtures/multi-environment/main and test/fixtures/multi-environment/feature-auth
+- [X] T079 [US2] Run the US2 unit, contract, integration, E2E, and race suites for 20 repeated environments and record collision and concurrency evidence in specs/001-codock-local-orchestration/runtime-validation.md
 
 **Checkpoint**: `main` and `feature-auth` run together, use canonical ports, preserve separate data, and accept unrelated operations concurrently.
 

@@ -19,7 +19,11 @@ func migrations() ([]migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read initial migration: %w", err)
 	}
-	return []migration{{version: 1, sql: string(initial)}}, nil
+	identityClaims, err := migrationFiles.ReadFile("migrations/0002_identity_claims.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read identity claims migration: %w", err)
+	}
+	return []migration{{version: 1, sql: string(initial)}, {version: 2, sql: string(identityClaims)}}, nil
 }
 
 func (store *Store) migrate(ctx context.Context) error {

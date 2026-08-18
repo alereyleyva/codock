@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
+	"sort"
 	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
@@ -30,6 +30,7 @@ type OperationServiceOptions struct {
 	Reconciler     UpRunner
 	NewID          func() domain.ID
 	Now            func() time.Time
+	MaxConcurrency int
 }
 
 type OperationService struct {
@@ -39,8 +40,7 @@ type OperationService struct {
 	reconciler     UpRunner
 	newID          func() domain.ID
 	now            func() time.Time
-	locksMu        sync.Mutex
-	locks          map[domain.ID]*sync.Mutex
+	workers        *reconcile.Workers
 }
 
 func NewOperationService(options OperationServiceOptions) (*OperationService, error) {
@@ -56,10 +56,23 @@ func NewOperationService(options OperationServiceOptions) (*OperationService, er
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	return &OperationService{
+	service := &OperationService{
 		ctx: options.Context, installationID: options.InstallationID, store: options.Store,
-		reconciler: options.Reconciler, newID: options.NewID, now: options.Now, locks: make(map[domain.ID]*sync.Mutex),
-	}, nil
+		reconciler: options.Reconciler, newID: options.NewID, now: options.Now,
+	}
+	maximum := options.MaxConcurrency
+	if maximum <= 0 {
+		maximum = 4
+	}
+	workers, err := reconcile.NewWorkers(service.ctx, maximum, service.processNext)
+	if err != nil {
+		return nil, err
+	}
+	service.workers = workers
+	if err := reconcile.Resume(service.ctx, workers, service.store); err != nil {
+		return nil, err
+	}
+	return service, nil
 }
 
 func (service *OperationService) SubmitUp(ctx context.Context, request UpRequest) (OperationAcceptedResponse, error) {
@@ -78,18 +91,24 @@ func (service *OperationService) SubmitUp(ctx context.Context, request UpRequest
 		Project:        loaded.Project,
 		Environment:    request.Environment,
 		ManifestDigest: digest,
+		EndpointNames:  manifestEndpointNames(loaded),
 		CreatedAt:      service.now().UTC(),
 	})
 	if errors.Is(err, state.ErrRequestIDConflict) {
 		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeRequestIDConflict, "The request ID was already used for another operation.", request.RequestID, "Use a new request ID and retry the command.", nil)
 	}
-	if errors.Is(err, state.ErrProjectIdentityConflict) {
-		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeIdentityConflict, "The project identity conflicts with a tracked project at another location.", loaded.Project+"/"+request.Environment, "Use the tracked project root or choose a different project identity.", nil)
+	var identityConflict *state.IdentityConflict
+	if errors.As(err, &identityConflict) {
+		code := domain.ErrorCodeIdentityConflict
+		if errors.Is(err, state.ErrHostnameIdentityConflict) {
+			code = domain.ErrorCodeEndpointConflict
+		}
+		return OperationAcceptedResponse{}, domain.WrapProblem(err, code, "The environment identity conflicts with retained state at another location.", identityConflict.Value, "Use the tracked project root or choose names that do not conflict.", map[string]any{"existing_root": identityConflict.ExistingRoot, "requested_root": identityConflict.RequestedRoot, "conflict_kind": identityConflict.Kind})
 	}
 	if err != nil {
 		return OperationAcceptedResponse{}, err
 	}
-	go service.executeQueue(accepted.Environment.ID)
+	service.workers.Wake(accepted.Environment.ID)
 	return OperationAcceptedResponse{
 		OperationID: string(accepted.Operation.ID), Status: accepted.Operation.Status,
 		Project: accepted.Project.Slug, Environment: accepted.Environment.Name, TargetGeneration: *accepted.Operation.TargetGeneration,
@@ -139,45 +158,33 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 	return response, nil
 }
 
-func (service *OperationService) executeQueue(environmentID domain.ID) {
-	lock := service.environmentLock(environmentID)
-	lock.Lock()
-	defer lock.Unlock()
-	for service.ctx.Err() == nil {
-		queued, err := service.store.NextQueuedUp(service.ctx, environmentID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return
-		}
-		if err != nil {
-			return
-		}
-		operation, environment, project, err := service.store.StartUpOperation(service.ctx, queued.ID, service.now().UTC())
-		if err != nil {
-			return
-		}
-		result, reconcileErr := service.reconciler.Up(service.ctx, reconcile.Request{
-			InstallationID: service.installationID, EnvironmentID: environment.ID, ProjectID: project.ID,
-			ProjectRoot: project.RootPath, ManifestPath: project.ManifestPath, Project: project.Slug,
-			Environment: environment.Name, ComposeProjectName: environment.ComposeProjectName, Generation: *operation.TargetGeneration,
-		})
-		finishedAt := service.now().UTC()
-		if reconcileErr != nil {
-			_ = service.store.FinishUpOperation(service.ctx, operation.ID, domain.EnvironmentStatusFailed, domain.ErrorCodeCapabilityUnavailable, "The environment reconciliation failed.", finishedAt)
-			continue
-		}
-		_ = service.store.FinishUpOperation(service.ctx, operation.ID, result.Status, "", "", finishedAt)
+func (service *OperationService) processNext(ctx context.Context, environmentID domain.ID) (bool, error) {
+	queued, err := service.store.NextEnvironmentOperation(ctx, environmentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
 	}
-}
-
-func (service *OperationService) environmentLock(environmentID domain.ID) *sync.Mutex {
-	service.locksMu.Lock()
-	defer service.locksMu.Unlock()
-	lock := service.locks[environmentID]
-	if lock == nil {
-		lock = new(sync.Mutex)
-		service.locks[environmentID] = lock
+	if err != nil {
+		return false, err
 	}
-	return lock
+	operation, environment, project, err := service.store.StartOrResumeUpOperation(ctx, queued.ID, service.now().UTC())
+	if err != nil {
+		return false, err
+	}
+	request, err := reconcile.EnvironmentRequest(service.installationID, environment.ID, project, environment, *operation.TargetGeneration)
+	if err != nil {
+		return false, err
+	}
+	result, reconcileErr := service.reconciler.Up(ctx, request)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	finishedAt := service.now().UTC()
+	if reconcileErr != nil {
+		err = service.store.FinishUpOperation(ctx, operation.ID, domain.EnvironmentStatusFailed, domain.ErrorCodeCapabilityUnavailable, "The environment reconciliation failed.", finishedAt)
+		return true, err
+	}
+	err = service.store.FinishUpOperation(ctx, operation.ID, result.Status, "", "", finishedAt)
+	return true, err
 }
 
 func loadSubmittedProject(request UpRequest) (manifest.Discovery, manifest.Manifest, []byte, error) {
@@ -214,6 +221,15 @@ func mapEndpointResponses(endpoints []domain.Endpoint) []EndpointResponse {
 		responses = append(responses, response)
 	}
 	return responses
+}
+
+func manifestEndpointNames(loaded manifest.Manifest) []string {
+	names := make([]string, 0, len(loaded.Endpoints))
+	for name := range loaded.Endpoints {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func randomOperationID() domain.ID {

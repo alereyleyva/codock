@@ -125,6 +125,30 @@ func serveStream(ctx context.Context, writer streamWriter) {
 			writer.done <- errors.Join(writeErr, closeErr)
 			return
 		}
+		if err := waitForStreamReaderClose(ctx, writer); err != nil {
+			writer.done <- err
+			return
+		}
+	}
+}
+
+func waitForStreamReaderClose(ctx context.Context, writer streamWriter) error {
+	for {
+		descriptor, err := syscall.Open(writer.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0o600)
+		if errors.Is(err, syscall.ENXIO) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_ = syscall.Close(descriptor)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-writer.stop:
+			return nil
+		case <-time.After(time.Millisecond):
+		}
 	}
 }
 

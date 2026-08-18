@@ -49,6 +49,7 @@ func TestInitialMigrationCreatesEveryEntity(t *testing.T) {
 		"generated_artifacts",
 		"host_change_receipts",
 		"environment_tombstones",
+		"environment_hostname_claims",
 	}
 	for _, table := range want {
 		var count int
@@ -72,15 +73,15 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if err := store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("migration count = %d, want 1", count)
+	if count != 2 {
+		t.Fatalf("migration count = %d, want 2", count)
 	}
 }
 
 func TestFailedMigrationRollsBackSchemaAndVersion(t *testing.T) {
 	store := openTestStore(t)
 	err := store.applyMigration(context.Background(), migration{
-		version: 2,
+		version: 3,
 		sql:     `CREATE TABLE migration_should_rollback (id TEXT PRIMARY KEY); INSERT INTO missing_table VALUES (1);`,
 	})
 	if err == nil {
@@ -95,7 +96,7 @@ func TestFailedMigrationRollsBackSchemaAndVersion(t *testing.T) {
 		t.Fatalf("rolled back table count = %d, want 0", tableCount)
 	}
 	var versionCount int
-	if err := store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM schema_migrations WHERE version = 2`).Scan(&versionCount); err != nil {
+	if err := store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM schema_migrations WHERE version = 3`).Scan(&versionCount); err != nil {
 		t.Fatalf("inspect rolled back version: %v", err)
 	}
 	if versionCount != 0 {

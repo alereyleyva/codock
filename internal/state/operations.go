@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/endpoint"
 )
 
 var (
@@ -30,6 +31,7 @@ type UpSubmission struct {
 	Project        string
 	Environment    string
 	ManifestDigest []byte
+	EndpointNames  []string
 	CreatedAt      time.Time
 }
 
@@ -75,11 +77,24 @@ func (store *Store) SubmitUp(ctx context.Context, submission UpSubmission) (Subm
 			return err
 		}
 
-		project, err := tx.upProject(ctx, submission)
+		composeProjectName, err := domain.ComposeProjectName(submission.Project, submission.Environment)
 		if err != nil {
 			return err
 		}
-		environment, err := tx.upEnvironment(ctx, submission, project)
+		hostnames := make([]string, 0, len(submission.EndpointNames))
+		for _, name := range submission.EndpointNames {
+			hostname, err := endpoint.Hostname(submission.Project, submission.Environment, name)
+			if err != nil {
+				return err
+			}
+			hostnames = append(hostnames, hostname)
+		}
+		project, environment, err := tx.reserveIdentity(ctx, IdentityReservation{
+			InstallationID: submission.InstallationID, ProjectID: submission.ProjectID, EnvironmentID: submission.EnvironmentID,
+			ProjectSlug: submission.Project, EnvironmentName: submission.Environment, ProjectRoot: submission.ProjectRoot,
+			ManifestPath: submission.ManifestPath, ManifestDigest: submission.ManifestDigest, ComposeProjectName: composeProjectName,
+			Hostnames: hostnames, CreatedAt: submission.CreatedAt,
+		})
 		if err != nil {
 			return err
 		}
@@ -105,6 +120,10 @@ func (store *Store) SubmitUp(ctx context.Context, submission UpSubmission) (Subm
 }
 
 func (store *Store) StartUpOperation(ctx context.Context, operationID domain.ID, startedAt time.Time) (domain.Operation, domain.Environment, domain.Project, error) {
+	return store.StartOrResumeUpOperation(ctx, operationID, startedAt)
+}
+
+func (store *Store) StartOrResumeUpOperation(ctx context.Context, operationID domain.ID, startedAt time.Time) (domain.Operation, domain.Environment, domain.Project, error) {
 	var operation domain.Operation
 	var environment domain.Environment
 	var project domain.Project
@@ -114,14 +133,26 @@ func (store *Store) StartUpOperation(ctx context.Context, operationID domain.ID,
 		if err != nil {
 			return err
 		}
-		if operation.Action != domain.OperationActionUp || operation.Status != domain.OperationStatusQueued || operation.TargetGeneration == nil {
+		if operation.Action != domain.OperationActionUp || operation.TargetGeneration == nil {
 			return ErrOperationNotNext
 		}
 		environment, err = tx.Environment(ctx, operation.EnvironmentID)
 		if err != nil {
 			return err
 		}
-		if *operation.TargetGeneration != environment.DesiredGeneration+1 {
+		if operation.Status == domain.OperationStatusRunning {
+			if *operation.TargetGeneration != environment.DesiredGeneration {
+				return ErrOperationNotNext
+			}
+			if err := tx.exec(ctx, `UPDATE operations SET phase = 'observing', attempt_count = attempt_count + 1, next_attempt_at = NULL WHERE id = ? AND status = 'running'`, operation.ID); err != nil {
+				return err
+			}
+			operation.Phase = "observing"
+			operation.AttemptCount++
+			project, err = tx.Project(ctx, environment.ProjectID)
+			return err
+		}
+		if operation.Status != domain.OperationStatusQueued || *operation.TargetGeneration != environment.DesiredGeneration+1 {
 			return ErrOperationNotNext
 		}
 		var blockers int
@@ -177,71 +208,15 @@ func (store *Store) FinishUpOperation(ctx context.Context, operationID domain.ID
 	})
 }
 
-func (store *Store) upProject(ctx context.Context, submission UpSubmission) (domain.Project, error) {
-	var projectID domain.ID
-	err := store.queryRow(ctx, `SELECT id FROM projects WHERE installation_id = ? AND slug = ? ORDER BY created_at LIMIT 1`, submission.InstallationID, submission.Project).Scan(&projectID)
-	if err == nil {
-		project, loadErr := store.Project(ctx, projectID)
-		if loadErr != nil {
-			return domain.Project{}, loadErr
-		}
-		if project.RootPath != submission.ProjectRoot || project.ManifestPath != submission.ManifestPath {
-			return domain.Project{}, ErrProjectIdentityConflict
-		}
-		return project, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return domain.Project{}, err
-	}
-	project := domain.Project{
-		ID: submission.ProjectID, InstallationID: submission.InstallationID, Slug: submission.Project,
-		RootPath: submission.ProjectRoot, ManifestPath: submission.ManifestPath, ManifestDigest: append([]byte(nil), submission.ManifestDigest...),
-		CreatedAt: submission.CreatedAt.UTC(), UpdatedAt: submission.CreatedAt.UTC(),
-	}
-	if err := store.CreateProject(ctx, project); err != nil {
-		return domain.Project{}, err
-	}
-	return project, nil
-}
-
-func (store *Store) upEnvironment(ctx context.Context, submission UpSubmission, project domain.Project) (domain.Environment, error) {
-	var environmentID domain.ID
-	err := store.queryRow(ctx, `SELECT id FROM environments WHERE installation_id = ? AND project_slug = ? AND name = ?`, submission.InstallationID, submission.Project, submission.Environment).Scan(&environmentID)
-	if err == nil {
-		environment, loadErr := store.Environment(ctx, environmentID)
-		if loadErr != nil {
-			return domain.Environment{}, loadErr
-		}
-		if environment.ProjectID != project.ID {
-			return domain.Environment{}, ErrProjectIdentityConflict
-		}
-		return environment, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return domain.Environment{}, err
-	}
-	composeName := submission.Project
-	if submission.Environment != "main" {
-		composeName += "_" + submission.Environment
-	}
-	environment := domain.Environment{
-		ID: submission.EnvironmentID, ProjectID: project.ID, InstallationID: submission.InstallationID,
-		Name: submission.Environment, ProjectSlug: submission.Project, ComposeProjectName: composeName,
-		DesiredState: domain.DesiredStateUp, Status: domain.EnvironmentStatusUnknown,
-		CreatedAt: submission.CreatedAt.UTC(), UpdatedAt: submission.CreatedAt.UTC(),
-	}
-	if err := store.CreateEnvironment(ctx, environment); err != nil {
-		return domain.Environment{}, err
-	}
-	return environment, nil
-}
-
 func validateUpSubmission(submission UpSubmission) error {
 	if submission.InstallationID == "" || submission.ProjectID == "" || submission.EnvironmentID == "" || submission.OperationID == "" || submission.RequestID == "" {
 		return errors.New("up submission IDs are required")
 	}
 	if strings.TrimSpace(submission.Project) == "" || strings.TrimSpace(submission.Environment) == "" || len(submission.ManifestDigest) == 0 || submission.CreatedAt.IsZero() {
 		return errors.New("up submission identity, manifest digest, and timestamp are required")
+	}
+	if _, err := domain.ComposeProjectName(submission.Project, submission.Environment); err != nil {
+		return err
 	}
 	return nil
 }
@@ -320,12 +295,4 @@ func (store *Store) Operation(ctx context.Context, id domain.ID) (domain.Operati
 	}
 	operation.FinishedAt, err = parseNullableTime(finishedAt)
 	return operation, err
-}
-
-func (store *Store) NextQueuedUp(ctx context.Context, environmentID domain.ID) (domain.Operation, error) {
-	var operationID domain.ID
-	if err := store.queryRow(ctx, `SELECT id FROM operations WHERE environment_id = ? AND action = 'up' AND status = 'queued' ORDER BY target_generation, created_at, id LIMIT 1`, environmentID).Scan(&operationID); err != nil {
-		return domain.Operation{}, err
-	}
-	return store.Operation(ctx, operationID)
 }

@@ -1,0 +1,20 @@
+version: 1
+project: payments
+compose:
+  files:
+    - compose.yaml
+endpoints:
+  web:
+    service: web
+    kind: http
+    target_port: 3000
+  db:
+    service: postgres
+    kind: tcp
+    target_port: 5432
+    scheme: postgresql
+  redis:
+    service: redis
+    kind: tcp
+    target_port: 6379
+    scheme: redis

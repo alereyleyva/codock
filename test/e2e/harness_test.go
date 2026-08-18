@@ -42,6 +42,7 @@ type injectedHostHarness struct {
 	projects map[string]string
 	mu       sync.Mutex
 	results  map[string]e2eResult
+	runner   *recordingUpRunner
 }
 
 type e2eResult struct {
@@ -57,6 +58,12 @@ type injectedHost struct {
 	tcp            *tcpproxy.Manager
 	endpoints      map[domain.ID]domain.Endpoint
 	addresses      map[domain.ID]string
+}
+
+type recordingUpRunner struct {
+	runner daemon.UpRunner
+	mu     sync.Mutex
+	errors map[string]error
 }
 
 func newInjectedHostHarness(t *testing.T, parent context.Context) *injectedHostHarness {
@@ -92,13 +99,14 @@ func newInjectedHostHarness(t *testing.T, parent context.Context) *injectedHostH
 	if err != nil {
 		t.Fatal(err)
 	}
+	recorder := &recordingUpRunner{runner: reconcile.NewUpReconciler(production), errors: make(map[string]error)}
 	service, err := daemon.NewOperationService(daemon.OperationServiceOptions{
-		Context: ctx, InstallationID: "e2e-installation", Store: store, Reconciler: reconcile.NewUpReconciler(production),
+		Context: ctx, InstallationID: "e2e-installation", Store: store, Reconciler: recorder,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness := &injectedHostHarness{ctx: ctx, cancel: cancel, service: service, store: store, docker: dockerClient, host: host, projects: make(map[string]string), results: make(map[string]e2eResult)}
+	harness := &injectedHostHarness{ctx: ctx, cancel: cancel, service: service, store: store, docker: dockerClient, host: host, projects: make(map[string]string), results: make(map[string]e2eResult), runner: recorder}
 	t.Cleanup(func() {
 		cancel()
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -138,12 +146,23 @@ func newInjectedHost(t *testing.T) *injectedHost {
 }
 
 func (harness *injectedHostHarness) Up(ctx context.Context, root string) (e2eResult, error) {
+	return harness.UpEnvironment(ctx, root, "main")
+}
+
+func (harness *injectedHostHarness) UpEnvironment(ctx context.Context, root, environment string) (e2eResult, error) {
 	accepted, err := harness.service.SubmitUp(ctx, daemon.UpRequest{
-		RequestID: "request-" + filepath.Base(root), ProjectRoot: root, ManifestPath: filepath.Join(root, "codock.yaml"), Environment: "main",
+		RequestID: "request-" + environment + "-" + filepath.Base(root), ProjectRoot: root, ManifestPath: filepath.Join(root, "codock.yaml"), Environment: environment,
 	})
 	if err != nil {
 		return e2eResult{}, err
 	}
+	composeProjectName, err := domain.ComposeProjectName(accepted.Project, accepted.Environment)
+	if err != nil {
+		return e2eResult{}, err
+	}
+	harness.mu.Lock()
+	harness.projects[composeProjectName] = root
+	harness.mu.Unlock()
 	deadline := time.Now().Add(7 * time.Minute)
 	for time.Now().Before(deadline) {
 		operation, err := harness.service.Operation(ctx, accepted.OperationID)
@@ -157,9 +176,16 @@ func (harness *injectedHostHarness) Up(ctx context.Context, root string) (e2eRes
 			result := e2eResult{Status: operation.Result.EnvironmentStatus, Endpoints: operation.Result.Endpoints, ComposeProjectName: operation.ComposeProjectName}
 			harness.mu.Lock()
 			harness.projects[operation.ComposeProjectName] = root
-			harness.results[operation.Project] = result
+			key := operation.Project
+			if operation.Environment != "main" {
+				key += "/" + operation.Environment
+			}
+			harness.results[key] = result
 			harness.mu.Unlock()
 			if operation.Status == domain.OperationStatusFailed {
+				if recorded := harness.runner.errorFor(environment); recorded != nil {
+					return result, recorded
+				}
 				return result, operation.Problem
 			}
 			return result, nil
@@ -167,6 +193,46 @@ func (harness *injectedHostHarness) Up(ctx context.Context, root string) (e2eRes
 		time.Sleep(100 * time.Millisecond)
 	}
 	return e2eResult{}, errors.New("up operation did not finish")
+}
+
+func (runner *recordingUpRunner) Up(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
+	result, err := runner.runner.Up(ctx, request)
+	if err != nil {
+		runner.mu.Lock()
+		runner.errors[request.Environment] = err
+		runner.mu.Unlock()
+	}
+	return result, err
+}
+
+func (runner *recordingUpRunner) errorFor(environment string) error {
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	return runner.errors[environment]
+}
+
+func assertPostgresIdentityValue(t *testing.T, ctx context.Context, address, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var got string
+	var lastErr error
+	for time.Now().Before(deadline) {
+		got, lastErr = postgresIdentityValue(ctx, address)
+		if lastErr == nil && got == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("PostgreSQL identity = %q, %v, want %q", got, lastErr, want)
+}
+
+func dockerOutput(t *testing.T, ctx context.Context, resource, project string) string {
+	t.Helper()
+	output, err := exec.CommandContext(ctx, "docker", resource, "ls", "--filter", "label=com.docker.compose.project="+project, "--format", "{{.Name}}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker %s ls for %s: %v: %s", resource, project, err, output)
+	}
+	return string(output)
 }
 
 func (host *injectedHost) Observe(context.Context, reconcile.Subsystem, reconcile.Request) error {
@@ -349,9 +415,22 @@ func (harness *injectedHostHarness) AssertIsolatedResponses(t *testing.T, ctx co
 
 func assertPostgresIdentity(t *testing.T, ctx context.Context, address, project string) {
 	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		lastErr = writePostgresIdentity(ctx, address, project)
+		if lastErr == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("PostgreSQL identity %q through %s: %v", project, address, lastErr)
+}
+
+func writePostgresIdentity(ctx context.Context, address, project string) error {
 	connection, err := pgx.Connect(ctx, "postgres://postgres@"+address+"/codock?sslmode=disable")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer connection.Close(ctx)
 	for _, statement := range []struct {
@@ -363,13 +442,28 @@ func assertPostgresIdentity(t *testing.T, ctx context.Context, address, project 
 		{query: `INSERT INTO codock_e2e VALUES ($1)`, arguments: []any{project}},
 	} {
 		if _, err := connection.Exec(ctx, statement.query, statement.arguments...); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
 	var got string
-	if err := connection.QueryRow(ctx, `SELECT value FROM codock_e2e`).Scan(&got); err != nil || got != project {
-		t.Fatalf("PostgreSQL identity = %q, %v, want %q", got, err, project)
+	if err := connection.QueryRow(ctx, `SELECT value FROM codock_e2e`).Scan(&got); err != nil {
+		return err
 	}
+	if got != project {
+		return fmt.Errorf("PostgreSQL identity = %q, want %q", got, project)
+	}
+	return nil
+}
+
+func postgresIdentityValue(ctx context.Context, address string) (string, error) {
+	connection, err := pgx.Connect(ctx, "postgres://postgres@"+address+"/codock?sslmode=disable")
+	if err != nil {
+		return "", err
+	}
+	defer connection.Close(ctx)
+	var got string
+	err = connection.QueryRow(ctx, `SELECT value FROM codock_e2e`).Scan(&got)
+	return got, err
 }
 
 func assertRedisIdentity(t *testing.T, address, project string) {

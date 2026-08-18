@@ -5,10 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"regexp"
 	"time"
 
 	"github.com/alereyleyva/codock/internal/daemon"
@@ -21,8 +19,6 @@ type upClient interface {
 	Operation(context.Context, string) (daemon.OperationResponse, error)
 }
 
-var environmentFlagPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-
 type upDependencies struct {
 	discover         func(string) (manifest.Discovery, error)
 	client           upClient
@@ -32,11 +28,8 @@ type upDependencies struct {
 }
 
 func runUp(ctx context.Context, args []string, stdout, stderr io.Writer, dependencies upDependencies) int {
-	flags := flag.NewFlagSet("up", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	environment := flags.String("env", "main", "environment name")
-	jsonOutput := flags.Bool("json", false, "write JSON output")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || !environmentFlagPattern.MatchString(*environment) {
+	command, err := ParseUpCommand(args)
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "Usage: codock up [--env <name>] [--json]")
 		return 2
 	}
@@ -60,7 +53,7 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer, depende
 	}
 	accepted, err := dependencies.client.SubmitUp(ctx, daemon.UpRequest{
 		RequestID: dependencies.requestID(), ProjectRoot: discovery.RootPath,
-		ManifestPath: discovery.ManifestPath, Environment: *environment,
+		ManifestPath: discovery.ManifestPath, Environment: command.Environment,
 	})
 	if err != nil {
 		return renderCommandError(stderr, err)
@@ -72,7 +65,7 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer, depende
 			return renderCommandError(stderr, err)
 		}
 		if operation.Status == domain.OperationStatusSucceeded || operation.Status == domain.OperationStatusFailed {
-			if *jsonOutput {
+			if command.JSON {
 				if err := renderUpJSON(stdout, operation); err != nil {
 					_, _ = fmt.Fprintln(stderr, "Codock could not encode the operation result.")
 					return 1
