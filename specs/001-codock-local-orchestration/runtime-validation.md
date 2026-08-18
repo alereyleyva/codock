@@ -45,6 +45,20 @@ It does not establish Docker Desktop or native Linux support.
 | Compose project isolation metadata | PASS | Containers carried distinct `com.docker.compose.project` labels for A, B, and pipe fixtures |
 | Test resource cleanup | PASS | All three temporary Compose projects, containers, networks, and anonymous fixture volumes were removed |
 
+## 2026-08-18 US1 Spike Run
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T027 Compose override | PASS | Compose 5.1.2 replaced fixed ports across profiles and multiple files; two OrbStack projects received distinct `127.0.0.1` ephemeral ports and source checksums stayed unchanged |
+| T028 private control streams | BLOCKED | Include, extends, interpolation, and environment files worked through FIFOs, but Compose bind-mounted config and secret FIFOs instead of snapshotting their contents; temporary regular files were required |
+| T029 Docker publication | PASS | OrbStack Engine 29.4.0 changed a PostgreSQL binding from `127.0.0.1:32789` to `127.0.0.1:32790` after recreation; protocol access moved to the new binding and non-loopback interfaces refused it |
+| T030 platform loopback | BLOCKED | macOS arm64 returned `EADDRNOTAVAIL` for unaliased `127.80.1.10` and `127.80.1.11`; the required helper-backed `/32` aliases are not installed, so the positive bind path cannot run |
+| T031 embedded Caddy | PASS | Exact hosts, bidirectional streaming, SSE, WebSocket, an 8 MB upload, and live route replacement passed under `-race` on an unprivileged loopback listener |
+| T032 TCP forwarding | PASS | Synthetic half-close plus real PostgreSQL 16 and Redis 7 protocol traffic passed through the test proxy under `-race` |
+
+T028 and T030 remain implementation gates.
+Their dependent production tasks cannot be treated as approved until the private config/secret handoff and helper-backed macOS alias path pass without a skipped capability.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

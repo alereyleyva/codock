@@ -76,12 +76,12 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Validation Spikes and Tests
 
-- [ ] T027 [P] [US1] Build and run the Compose `!override`, profiles, multiple-file, fixed-port, and loopback-ephemeral publication spike in test/integration/compose_override_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T027 [P] [US1] Build and run the Compose `!override`, profiles, multiple-file, fixed-port, and loopback-ephemeral publication spike in test/integration/compose_override_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T028 [P] [US1] Build and run the private-stream control-graph and canonical lifecycle handoff spike for include, extends, interpolation, configs, secrets, env files, and runtime paths in test/integration/compose_stream_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T029 [P] [US1] Build and run Docker Desktop, native Linux, and rootless Docker loopback publication and rediscovery spikes in test/integration/docker_publication_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T030 [P] [US1] Build and run arbitrary Linux 127/8 bind and macOS lo0 /32 alias spikes in test/integration/loopback_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
-- [ ] T031 [P] [US1] Build and run Caddy host routing, response streaming, request streaming, SSE, WebSocket, large-upload, and live-route replacement spikes in test/integration/http_gateway_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
-- [ ] T032 [P] [US1] Build and run TCP half-close, PostgreSQL, and Redis forwarding spikes in test/integration/tcp_proxy_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T031 [P] [US1] Build and run Caddy host routing, response streaming, request streaming, SSE, WebSocket, large-upload, and live-route replacement spikes in test/integration/http_gateway_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T032 [P] [US1] Build and run TCP half-close, PostgreSQL, and Redis forwarding spikes in test/integration/tcp_proxy_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T033 [P] [US1] Write YAML and JSON Schema parity contract tests for valid, unknown-field, duplicate-key, slug, port, kind, and compose-file fixtures in test/contract/manifest_test.go
 - [ ] T034 [P] [US1] Write manifest parser fuzz tests for malformed, oversized, control-character, alias, duplicate-key, and hostile scalar inputs in internal/manifest/fuzz_test.go
 - [ ] T035 [P] [US1] Write nearest-ancestor discovery and project-root confinement tests in internal/manifest/discovery_test.go and internal/compose/control_graph_test.go
