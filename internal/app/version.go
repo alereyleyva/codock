@@ -1,5 +1,7 @@
 package app
 
+import "github.com/alereyleyva/codock/internal/daemon"
+
 const (
 	ProtocolMin = 1
 	ProtocolMax = 1
@@ -11,13 +13,7 @@ var (
 	buildDate = "unknown"
 )
 
-type BuildInfo struct {
-	Version     string
-	Commit      string
-	BuildDate   string
-	ProtocolMin int
-	ProtocolMax int
-}
+type BuildInfo = daemon.BuildInfo
 
 func CurrentBuildInfo() BuildInfo {
 	return BuildInfo{

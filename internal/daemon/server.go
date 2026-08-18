@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/platform"
 )
@@ -29,9 +28,10 @@ const (
 type ServerOptions struct {
 	SocketPath        string
 	AuthorizedUID     int
-	BuildInfo         app.BuildInfo
+	BuildInfo         BuildInfo
 	InstallationID    string
 	Handler           http.Handler
+	ErrorLog          *log.Logger
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
@@ -82,6 +82,10 @@ func NewServer(options ServerOptions) (*Server, error) {
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
+	errorLog := options.ErrorLog
+	if errorLog == nil {
+		errorLog = log.New(os.Stderr, "", 0)
+	}
 	server.httpServer = &http.Server{
 		Handler:           serverMiddleware(router, options.AuthorizedUID),
 		ReadTimeout:       readTimeout,
@@ -90,7 +94,7 @@ func NewServer(options ServerOptions) (*Server, error) {
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    16 * 1024,
 		Protocols:         protocols,
-		ErrorLog:          log.New(os.Stderr, "", 0),
+		ErrorLog:          errorLog,
 		ConnContext: func(ctx context.Context, connection net.Conn) context.Context {
 			uid, err := peerUID(connection)
 			return context.WithValue(ctx, peerIdentityContextKey{}, peerIdentity{uid: uid, err: err})

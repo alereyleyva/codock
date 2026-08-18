@@ -14,14 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/platform"
 )
 
 type ClientOptions struct {
 	SocketPath string
 	UID        int
-	BuildInfo  app.BuildInfo
+	BuildInfo  BuildInfo
 	Timeout    time.Duration
 }
 
@@ -43,7 +42,7 @@ func Dial(ctx context.Context, options ClientOptions) (*Client, error) {
 		options.SocketPath = paths.DaemonSocket
 	}
 	if options.BuildInfo.ProtocolMin == 0 {
-		options.BuildInfo = app.CurrentBuildInfo()
+		options.BuildInfo = BuildInfo{Version: "dev", ProtocolMin: 1, ProtocolMax: 1}
 	}
 	if err := validateClientOptions(options); err != nil {
 		return nil, err

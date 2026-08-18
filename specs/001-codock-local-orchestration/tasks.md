@@ -62,7 +62,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T023 [P] Implement strict versioned daemon request, response, operation, endpoint, diagnostic, and error DTOs in internal/daemon/protocol.go
 - [X] T024 Implement the HTTP/1.1 Unix-socket server, peer checks, handshake, body limits, timeouts, and error envelopes in internal/daemon/server.go and internal/daemon/peer_darwin.go and internal/daemon/peer_linux.go
 - [X] T025 Implement the negotiated Unix-socket daemon client and safe socket discovery in internal/daemon/client.go
-- [ ] T026 Wire foreground daemon mode, startup migrations, local logging, shutdown, and protocol serving in internal/app/daemon.go and internal/cli/daemon.go
+- [X] T026 Wire foreground daemon mode, startup migrations, local logging, shutdown, and protocol serving in internal/app/daemon.go and internal/cli/daemon.go
 
 **Checkpoint**: `go test -race ./internal/domain ./internal/state ./internal/platform/... ./internal/daemon ./test/contract` passes without Docker or elevation.
 

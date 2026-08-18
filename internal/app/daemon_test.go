@@ -1,0 +1,178 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alereyleyva/codock/internal/daemon"
+	"github.com/alereyleyva/codock/internal/platform"
+	"github.com/alereyleyva/codock/internal/state"
+)
+
+func TestRunDaemonOwnsLifecycle(t *testing.T) {
+	paths := daemonTestPaths(tempDaemonRoot(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- RunDaemon(ctx, DaemonOptions{
+			Paths:     paths,
+			BuildInfo: BuildInfo{Version: "test", ProtocolMin: 1, ProtocolMax: 1},
+		})
+	}()
+
+	client := dialDaemon(t, paths.DaemonSocket, done)
+	if info := client.Info(); !strings.HasPrefix(info.InstallationID, "codock-") || info.DaemonVersion != "test" {
+		t.Fatalf("handshake info = %+v", info)
+	}
+	client.Close()
+
+	for _, path := range []string{paths.ConfigDir, paths.StateDir, paths.RuntimeDir, paths.GeneratedDir} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat private path %s: %v", path, err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != platform.PrivateDirMode {
+			t.Fatalf("private path %s mode = %v, want directory 0700", path, info.Mode())
+		}
+	}
+
+	lock, err := daemon.AcquireProcessLock(filepath.Join(paths.RuntimeDir, DaemonLockFile))
+	if !errors.Is(err, daemon.ErrDaemonAlreadyRunning) {
+		if lock != nil {
+			_ = lock.Release()
+		}
+		t.Fatalf("second process lock error = %v, want %v", err, daemon.ErrDaemonAlreadyRunning)
+	}
+
+	assertInitialMigrationApplied(t, filepath.Join(paths.StateDir, StateDatabaseFile))
+	if store, err := state.Open(context.Background(), filepath.Join(paths.StateDir, StateDatabaseFile)); !errors.Is(err, state.ErrDatabaseOwned) {
+		if store != nil {
+			_ = store.Close()
+		}
+		t.Fatalf("second state owner error = %v, want %v", err, state.ErrDatabaseOwned)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunDaemon() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunDaemon() did not stop after cancellation")
+	}
+
+	if _, err := os.Lstat(paths.DaemonSocket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket remains after shutdown: %v", err)
+	}
+	logContents, err := os.ReadFile(filepath.Join(paths.StateDir, DaemonLogFile))
+	if err != nil {
+		t.Fatalf("read daemon log: %v", err)
+	}
+	logInfo, err := os.Stat(filepath.Join(paths.StateDir, DaemonLogFile))
+	if err != nil {
+		t.Fatalf("stat daemon log: %v", err)
+	}
+	if !logInfo.Mode().IsRegular() || logInfo.Mode().Perm() != platform.PrivateFileMode {
+		t.Fatalf("daemon log mode = %v, want regular file 0600", logInfo.Mode())
+	}
+	if !strings.Contains(string(logContents), `"msg":"daemon started"`) || !strings.Contains(string(logContents), `"msg":"daemon stopped"`) {
+		t.Fatalf("daemon log is missing lifecycle entries: %s", logContents)
+	}
+	installationInfo, err := os.Stat(filepath.Join(paths.StateDir, InstallationIDFile))
+	if err != nil {
+		t.Fatalf("stat installation ID: %v", err)
+	}
+	if !installationInfo.Mode().IsRegular() || installationInfo.Mode().Perm() != platform.PrivateFileMode {
+		t.Fatalf("installation ID mode = %v, want regular file 0600", installationInfo.Mode())
+	}
+	reacquired, err := daemon.AcquireProcessLock(filepath.Join(paths.RuntimeDir, DaemonLockFile))
+	if err != nil {
+		t.Fatalf("reacquire process lock: %v", err)
+	}
+	if err := reacquired.Release(); err != nil {
+		t.Fatalf("release reacquired process lock: %v", err)
+	}
+	store, err := state.Open(context.Background(), filepath.Join(paths.StateDir, StateDatabaseFile))
+	if err != nil {
+		t.Fatalf("reopen state after shutdown: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close reopened state: %v", err)
+	}
+}
+
+func tempDaemonRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "cda-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, platform.PrivateDirMode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
+func dialDaemon(t *testing.T, socketPath string, done <-chan error) *daemon.Client {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			t.Fatalf("RunDaemon() returned before serving: %v", err)
+		default:
+		}
+		client, err := daemon.Dial(context.Background(), daemon.ClientOptions{
+			SocketPath: socketPath,
+			UID:        os.Getuid(),
+			BuildInfo:  BuildInfo{Version: "test-client", ProtocolMin: 1, ProtocolMax: 1},
+			Timeout:    100 * time.Millisecond,
+		})
+		if err == nil {
+			return client
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("daemon did not serve a handshake before timeout")
+	return nil
+}
+
+func assertInitialMigrationApplied(t *testing.T, databasePath string) {
+	t.Helper()
+	database, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var count int
+	if err := database.QueryRow(`SELECT count(*) FROM schema_migrations WHERE version = 1`).Scan(&count); err != nil {
+		t.Fatalf("query migration ledger after server started: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("initial migration count = %d, want 1", count)
+	}
+}
+
+func daemonTestPaths(root string) platform.Paths {
+	stateDir := filepath.Join(root, "state")
+	runtimeDir := filepath.Join(root, "runtime")
+	return platform.Paths{
+		ConfigDir:    filepath.Join(root, "config"),
+		StateDir:     stateDir,
+		RuntimeDir:   runtimeDir,
+		GeneratedDir: filepath.Join(stateDir, "generated"),
+		DaemonSocket: filepath.Join(runtimeDir, "codock.sock"),
+	}
+}

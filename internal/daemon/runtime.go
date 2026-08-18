@@ -55,7 +55,7 @@ func createPrivateDirectory(path string) error {
 	return err
 }
 
-func cleanupSocket(path string) error {
+func CleanupSocket(path string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -73,4 +73,8 @@ func cleanupSocket(path string) error {
 		return fmt.Errorf("remove stale daemon socket: %w", err)
 	}
 	return nil
+}
+
+func cleanupSocket(path string) error {
+	return CleanupSocket(path)
 }

@@ -10,6 +10,14 @@ import (
 
 const MaxRequestBodyBytes int64 = 64 * 1024
 
+type BuildInfo struct {
+	Version     string
+	Commit      string
+	BuildDate   string
+	ProtocolMin int
+	ProtocolMax int
+}
+
 type HandshakeRequest struct {
 	CLIVersion  string `json:"cli_version"`
 	ProtocolMin int    `json:"protocol_min"`
