@@ -22,9 +22,13 @@ type EnvironmentDownOperations interface {
 
 var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func NewEnvironmentHandler(operations EnvironmentOperations) http.Handler {
+func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRunner) http.Handler {
 	router := http.NewServeMux()
 	registerQueryRoutes(router, operations)
+	if len(doctors) > 0 {
+		router.Handle("POST /v1/doctor", NewDoctorHandler(doctors[0]))
+		router.HandleFunc("/v1/doctor", wrongMethodHandler)
+	}
 	router.HandleFunc("POST /v1/environments/up", func(response http.ResponseWriter, request *http.Request) {
 		if operations == nil {
 			writeProblem(response, http.StatusServiceUnavailable, unavailableOperationsProblem())

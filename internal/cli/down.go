@@ -140,6 +140,9 @@ func renderDownHuman(writer io.Writer, output downOutput) {
 	if output.Forgotten {
 		_, _ = fmt.Fprintln(writer, "Retained identity released. Preserved data remains available through the Compose project above.")
 	}
+	if output.Problem != nil {
+		renderProblemHuman(writer, output.Problem)
+	}
 }
 
 func downExitCode(operation daemon.OperationResponse) int {

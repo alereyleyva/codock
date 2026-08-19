@@ -138,6 +138,8 @@ type DiagnosticCheck struct {
 	Impact      string           `json:"impact,omitempty"`
 	Message     string           `json:"message"`
 	Remediation string           `json:"remediation,omitempty"`
+	Confidence  string           `json:"confidence,omitempty"`
+	DurationMS  int64            `json:"duration_ms"`
 }
 
 type ErrorEnvelope struct {

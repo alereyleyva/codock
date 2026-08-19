@@ -116,7 +116,7 @@ func mapEndpointReadModel(endpoint state.EndpointReadModel) EndpointResponse {
 		Host: endpoint.Host, Port: endpoint.Port, Scheme: endpoint.Scheme,
 	}
 	if endpoint.Status == domain.EndpointStatusUnavailable {
-		response.Problem = domain.NewProblem(endpoint.ReasonCode, logging.Redact(endpoint.ReasonMessage), endpoint.Host, "Retry codock up after fixing the endpoint blocker.", nil)
+		response.Problem = endpointProblem(endpoint.ReasonCode, logging.Redact(endpoint.ReasonMessage), endpoint.Host)
 	}
 	return response
 }

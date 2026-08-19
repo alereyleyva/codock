@@ -28,16 +28,21 @@ func renderUpJSON(writer io.Writer, operation daemon.OperationResponse) error {
 func renderUpHuman(writer io.Writer, operation daemon.OperationResponse) {
 	output := mappedUpOutput(operation)
 	_, _ = fmt.Fprintf(writer, "Environment %s/%s is %s\n", output.Project, output.Environment, output.Status)
-	if len(output.Endpoints) == 0 {
-		return
-	}
-	_, _ = fmt.Fprintln(writer, "\nSERVICE\tTYPE\tENDPOINT\tSTATUS")
-	for _, endpoint := range output.Endpoints {
-		address := fmt.Sprintf("%s:%d", endpoint.Host, endpoint.Port)
-		if endpoint.Kind == domain.EndpointKindHTTP {
-			address = "http://" + endpoint.Host
+	if len(output.Endpoints) > 0 {
+		_, _ = fmt.Fprintln(writer, "\nSERVICE\tTYPE\tENDPOINT\tSTATUS")
+		for _, endpoint := range output.Endpoints {
+			address := fmt.Sprintf("%s:%d", endpoint.Host, endpoint.Port)
+			if endpoint.Kind == domain.EndpointKindHTTP {
+				address = "http://" + endpoint.Host
+			}
+			_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", endpoint.Service, strings.ToUpper(string(endpoint.Kind)), address, endpoint.Status)
 		}
-		_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", endpoint.Service, strings.ToUpper(string(endpoint.Kind)), address, endpoint.Status)
+	}
+	if len(output.Problems) > 0 {
+		_, _ = fmt.Fprintln(writer)
+		for _, problem := range output.Problems {
+			renderProblemHuman(writer, problem)
+		}
 	}
 }
 

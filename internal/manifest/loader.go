@@ -89,17 +89,17 @@ func Parse(contents []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 	if err := validateYAMLStructure(contents); err != nil {
-		return Manifest{}, err
+		return Manifest{}, structureProblem(err)
 	}
 
 	var decoded rawManifest
 	decoder := yaml.NewDecoder(bytes.NewReader(contents))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&decoded); err != nil {
-		return Manifest{}, fmt.Errorf("decode manifest: %w", err)
+		return Manifest{}, decodeProblem(err)
 	}
 	if err := rejectTrailingDocument(decoder); err != nil {
-		return Manifest{}, err
+		return Manifest{}, structureProblem(err)
 	}
 	if err := validateRaw(decoded); err != nil {
 		return Manifest{}, err

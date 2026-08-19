@@ -226,24 +226,24 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Tests
 
-- [ ] T113 [P] [US5] Write semantic Compose error tests for missing services, close-match suggestions, target ports, unsafe publications, global names, and unsupported networks in test/contract/validation_errors_test.go
-- [ ] T114 [P] [US5] Write environment ready/degraded/failed aggregation and partial-endpoint result tests in internal/domain/status_test.go and internal/reconcile/status_test.go
-- [ ] T115 [P] [US5] Write diagnostic check contract tests for ordered ok, warning, and failed results with impact and remediation in test/contract/daemon_doctor_test.go
-- [ ] T116 [P] [US5] Write CLI golden and stdout/stderr tests for human and JSON doctor output in test/contract/cli_doctor_test.go
-- [ ] T117 [P] [US5] Write injected Docker, Compose, daemon, helper, resolver, port, route, endpoint, retained-root, VPN, and rootless capability integration tests in test/integration/doctor_test.go
-- [ ] T118 [P] [US5] Write the five scripted first-user failure scenarios from SC-008 in test/e2e/diagnostics_test.go
+- [X] T113 [P] [US5] Write semantic Compose error tests for missing services, close-match suggestions, target ports, unsafe publications, global names, and unsupported networks in test/contract/validation_errors_test.go
+- [X] T114 [P] [US5] Write environment ready/degraded/failed aggregation and partial-endpoint result tests in internal/domain/status_test.go and internal/reconcile/status_test.go
+- [X] T115 [P] [US5] Write diagnostic check contract tests for ordered ok, warning, and failed results with impact and remediation in test/contract/daemon_doctor_test.go
+- [X] T116 [P] [US5] Write CLI golden and stdout/stderr tests for human and JSON doctor output in test/contract/cli_doctor_test.go
+- [X] T117 [P] [US5] Write injected Docker, Compose, daemon, helper, resolver, port, route, endpoint, retained-root, VPN, and rootless capability integration tests in test/integration/doctor_test.go
+- [X] T118 [P] [US5] Write the five scripted first-user failure scenarios from SC-008 in test/e2e/diagnostics_test.go
 
 ### Implementation
 
-- [ ] T119 [P] [US5] Implement close-match suggestions and field/resource-specific corrective problems in internal/manifest/problems.go and internal/compose/problems.go
-- [ ] T120 [US5] Implement service, endpoint, and environment status aggregation using the release ready/degraded/failed definitions in internal/reconcile/status.go
-- [ ] T121 [P] [US5] Implement diagnostic check types, ordering, timing, warning confidence, and aggregate status in internal/diagnostics/model.go and internal/diagnostics/runner.go
-- [ ] T122 [P] [US5] Implement platform, architecture, Docker Engine, Compose, local-context, and rootless checks in internal/diagnostics/docker.go and internal/diagnostics/platform.go
-- [ ] T123 [P] [US5] Implement daemon protocol, private permission, helper, loopback, port 80, resolver, gateway, TCP, retained-root, and endpoint checks in internal/diagnostics/codock.go and internal/diagnostics/network.go
-- [ ] T124 [US5] Implement `POST /v1/doctor` and safe diagnostic serialization in internal/daemon/doctor.go
-- [ ] T125 [US5] Implement `codock doctor`, human/JSON rendering, warning semantics, and exit codes in internal/cli/doctor.go and internal/cli/render_doctor.go
-- [ ] T126 [US5] Integrate actionable problems into up, down, recovery, ps, and endpoint responses in internal/daemon/problems.go and internal/cli/problems.go
-- [ ] T127 [US5] Run all scripted diagnostic failures and record exact resource, impact, remediation, and warning behavior in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T119 [P] [US5] Implement close-match suggestions and field/resource-specific corrective problems in internal/manifest/problems.go and internal/compose/problems.go
+- [X] T120 [US5] Implement service, endpoint, and environment status aggregation using the release ready/degraded/failed definitions in internal/reconcile/status.go
+- [X] T121 [P] [US5] Implement diagnostic check types, ordering, timing, warning confidence, and aggregate status in internal/diagnostics/model.go and internal/diagnostics/runner.go
+- [X] T122 [P] [US5] Implement platform, architecture, Docker Engine, Compose, local-context, and rootless checks in internal/diagnostics/docker.go and internal/diagnostics/platform.go
+- [X] T123 [P] [US5] Implement daemon protocol, private permission, helper, loopback, port 80, resolver, gateway, TCP, retained-root, and endpoint checks in internal/diagnostics/codock.go and internal/diagnostics/network.go
+- [X] T124 [US5] Implement `POST /v1/doctor` and safe diagnostic serialization in internal/daemon/doctor.go
+- [X] T125 [US5] Implement `codock doctor`, human/JSON rendering, warning semantics, and exit codes in internal/cli/doctor.go and internal/cli/render_doctor.go
+- [X] T126 [US5] Integrate actionable problems into up, down, recovery, ps, and endpoint responses in internal/daemon/problems.go and internal/cli/problems.go
+- [X] T127 [US5] Run all scripted diagnostic failures and record exact resource, impact, remediation, and warning behavior in specs/001-codock-local-orchestration/runtime-validation.md
 
 **Checkpoint**: Every confirmed failure is actionable, partial success is never reported as ready, and unverified VPN or restricted-Docker causes remain warnings.
 

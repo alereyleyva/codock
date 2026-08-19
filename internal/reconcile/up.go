@@ -32,6 +32,7 @@ type Request struct {
 }
 
 type Plan struct {
+	Services  []domain.Service
 	Endpoints []domain.Endpoint
 	Value     any
 }
@@ -146,28 +147,7 @@ func (reconciler *UpReconciler) Up(ctx context.Context, request Request) (Result
 		ComposeProjectName: request.ComposeProjectName,
 		Value:              applied.Value,
 	}
-	available := 0
-	for index := range result.Endpoints {
-		failure := endpointErrors[result.Endpoints[index].ID]
-		if failure == nil {
-			result.Endpoints[index].Status = domain.EndpointStatusAvailable
-			result.Endpoints[index].ReasonCode = ""
-			result.Endpoints[index].ReasonMessage = ""
-			available++
-			continue
-		}
-		result.Endpoints[index].Status = domain.EndpointStatusUnavailable
-		result.Endpoints[index].ReasonCode = domain.ErrorCodeCapabilityUnavailable
-		result.Endpoints[index].ReasonMessage = "The endpoint did not pass its local reachability check."
-	}
-	switch {
-	case available == len(result.Endpoints) && available > 0:
-		result.Status = domain.EnvironmentStatusReady
-	case available > 0:
-		result.Status = domain.EnvironmentStatusDegraded
-	default:
-		result.Status = domain.EnvironmentStatusFailed
-	}
+	result.Status, result.Endpoints = AggregateStatus(applied.Services, result.Endpoints, endpointErrors)
 	if err := beginExternalPhase(ctx, reconciler.adapter, request, "final_state", false); err != nil {
 		return Result{}, fmt.Errorf("begin final state phase: %w", err)
 	}

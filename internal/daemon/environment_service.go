@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -249,13 +250,7 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 		}
 	}
 	if operation.Status == domain.OperationStatusFailed {
-		response.Problem = domain.NewProblem(operation.LastErrorCode, operation.LastErrorMessage, environment.ProjectSlug+"/"+environment.Name, "Fix the reported blocker and run codock up again.", nil)
-		if response.Problem.Code == "" {
-			response.Problem.Code = domain.ErrorCodeInternal
-		}
-		if response.Problem.Message == "" {
-			response.Problem.Message = "The environment did not become available."
-		}
+		response.Problem = operationProblem(operation.LastErrorCode, operation.LastErrorMessage, environment.ProjectSlug+"/"+environment.Name)
 	}
 	return response, nil
 }
@@ -437,7 +432,7 @@ func mapEndpointResponses(endpoints []domain.Endpoint) []EndpointResponse {
 			Status: endpoint.Status, Host: endpoint.Hostname, Port: endpoint.PublicPort, Scheme: endpoint.Scheme,
 		}
 		if endpoint.Status == domain.EndpointStatusUnavailable {
-			response.Problem = domain.NewProblem(endpoint.ReasonCode, endpoint.ReasonMessage, endpoint.Hostname, "Retry codock up after fixing the endpoint blocker.", nil)
+			response.Problem = endpointProblem(endpoint.ReasonCode, endpoint.ReasonMessage, endpoint.Hostname)
 		}
 		responses = append(responses, response)
 	}
@@ -451,6 +446,93 @@ func manifestEndpointNames(loaded manifest.Manifest) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+func (service *OperationService) DiagnosticRetainedRoots(ctx context.Context) error {
+	environments, err := service.store.DiagnosticEnvironments(ctx)
+	if err != nil {
+		return err
+	}
+	for _, environment := range environments {
+		info, err := os.Lstat(environment.ProjectRoot)
+		if err != nil || !info.IsDir() {
+			return domain.NewProblem(domain.ErrorCodeNotFound, "The retained project root is unavailable.", environment.ProjectRoot, "Restore the project root or run codock down --project "+environment.Project+" --forget.", nil)
+		}
+	}
+	return nil
+}
+
+func (service *OperationService) DiagnosticEndpoints(ctx context.Context) error {
+	environments, err := service.store.DiagnosticEnvironments(ctx)
+	if err != nil {
+		return err
+	}
+	type trackedEndpoint struct {
+		address string
+	}
+	tracked := make([]trackedEndpoint, 0)
+	for _, environment := range environments {
+		for _, endpoint := range environment.Endpoints {
+			address := net.JoinHostPort(endpoint.Host, fmt.Sprint(endpoint.Port))
+			if endpoint.Status == domain.EndpointStatusAvailable {
+				tracked = append(tracked, trackedEndpoint{address: address})
+				continue
+			}
+			message := endpoint.ReasonMessage
+			if message == "" {
+				message = "The tracked endpoint is unavailable."
+			}
+			code := endpoint.ReasonCode
+			if code == "" {
+				code = domain.ErrorCodeCapabilityUnavailable
+			}
+			return domain.NewProblem(code, message, address, "Fix the endpoint blocker and run codock up again.", nil)
+		}
+	}
+	failures := make([]bool, len(tracked))
+	var wait sync.WaitGroup
+	for index, endpoint := range tracked {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			connection, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", endpoint.address)
+			if err != nil {
+				failures[index] = true
+				return
+			}
+			_ = connection.Close()
+		}()
+	}
+	wait.Wait()
+	for index, failed := range failures {
+		if failed {
+			return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "The tracked endpoint did not accept a local connection.", tracked[index].address, "Repair the endpoint route or listener, then run codock up again.", nil)
+		}
+	}
+	return nil
+}
+
+func (service *OperationService) DiagnosticResolver(ctx context.Context) error {
+	environments, err := service.store.DiagnosticEnvironments(ctx)
+	if err != nil {
+		return err
+	}
+	for _, environment := range environments {
+		for _, endpoint := range environment.Endpoints {
+			addresses, err := net.DefaultResolver.LookupHost(ctx, endpoint.Host)
+			local := false
+			for _, address := range addresses {
+				if parsed := net.ParseIP(address); parsed != nil && parsed.IsLoopback() {
+					local = true
+					break
+				}
+			}
+			if err != nil || !local {
+				return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "The tracked endpoint name does not resolve to loopback.", endpoint.Host, "Repair the managed resolver entry, then run codock doctor again.", nil)
+			}
+		}
+	}
+	return nil
 }
 
 func randomOperationID() domain.ID {

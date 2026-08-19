@@ -1,7 +1,6 @@
 package manifest
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -15,16 +14,16 @@ var (
 
 func Validate(loaded Manifest) error {
 	if loaded.Version != 1 {
-		return fmt.Errorf("version must be 1, got %d", loaded.Version)
+		return validationProblem(fmt.Sprintf("Manifest version %d is unsupported.", loaded.Version), "version", "Set version: 1.")
 	}
 	if !slugPattern.MatchString(loaded.Project) {
-		return fmt.Errorf("project %q must be a 1-63 character lowercase slug", loaded.Project)
+		return validationProblem(fmt.Sprintf("Project slug %q is invalid.", loaded.Project), "project", "Use a 1-63 character lowercase slug containing letters, digits, and hyphens.")
 	}
 	if err := validateCompose(loaded.Compose); err != nil {
 		return err
 	}
 	if len(loaded.Endpoints) == 0 {
-		return errors.New("endpoints must contain at least one endpoint")
+		return validationProblem("The manifest has no endpoints.", "endpoints", "Define at least one http or tcp endpoint.")
 	}
 
 	names := make([]string, 0, len(loaded.Endpoints))
@@ -34,7 +33,7 @@ func Validate(loaded Manifest) error {
 	sort.Strings(names)
 	for _, name := range names {
 		if !slugPattern.MatchString(name) {
-			return fmt.Errorf("endpoint name %q must be a 1-63 character lowercase slug", name)
+			return validationProblem(fmt.Sprintf("Endpoint name %q is invalid.", name), "endpoints."+name, "Use a 1-63 character lowercase slug containing letters, digits, and hyphens.")
 		}
 		if err := validateEndpoint(name, loaded.Endpoints[name]); err != nil {
 			return err
@@ -47,13 +46,13 @@ func validateRaw(decoded rawManifest) error {
 	for name, endpoint := range decoded.Endpoints {
 		if EndpointKind(endpoint.Kind) == EndpointKindHTTP {
 			if endpoint.PublicPort != nil {
-				return fmt.Errorf("endpoint %q public_port is valid only for kind tcp", name)
+				return validationProblem(fmt.Sprintf("Endpoint %q sets public_port for kind http.", name), endpointField(name, "public_port"), "Remove public_port; HTTP endpoints use port 80.")
 			}
 			if endpoint.Scheme != nil {
-				return fmt.Errorf("endpoint %q scheme is valid only for kind tcp", name)
+				return validationProblem(fmt.Sprintf("Endpoint %q sets scheme for kind http.", name), endpointField(name, "scheme"), "Remove scheme; HTTP endpoints use http.")
 			}
 		} else if endpoint.Scheme != nil && *endpoint.Scheme == "" {
-			return fmt.Errorf("endpoint %q scheme must not be empty when specified", name)
+			return validationProblem(fmt.Sprintf("Endpoint %q has an empty scheme.", name), endpointField(name, "scheme"), "Remove scheme or set a valid URI scheme such as postgresql or redis.")
 		}
 	}
 	return nil
@@ -64,15 +63,15 @@ func validateCompose(compose *Compose) error {
 		return nil
 	}
 	if len(compose.Files) == 0 {
-		return errors.New("compose.files must contain at least one path")
+		return validationProblem("compose.files is empty.", "compose.files", "List at least one project-relative Compose file or remove compose to use discovery.")
 	}
 	seen := make(map[string]struct{}, len(compose.Files))
 	for index, path := range compose.Files {
 		if !validComposePath(path) {
-			return fmt.Errorf("compose.files[%d] %q must be a non-empty project-relative path without parent traversal", index, path)
+			return validationProblem(fmt.Sprintf("Compose file path %q is invalid.", path), fmt.Sprintf("compose.files[%d]", index), "Use a non-empty project-relative path without parent traversal.")
 		}
 		if _, exists := seen[path]; exists {
-			return fmt.Errorf("compose.files contains duplicate path %q", path)
+			return validationProblem(fmt.Sprintf("Compose file path %q is duplicated.", path), "compose.files", "Keep each Compose file path once, in the required merge order.")
 		}
 		seen[path] = struct{}{}
 	}
@@ -81,25 +80,25 @@ func validateCompose(compose *Compose) error {
 
 func validateEndpoint(name string, endpoint Endpoint) error {
 	if endpoint.Service == "" {
-		return fmt.Errorf("endpoint %q service must not be empty", name)
+		return validationProblem(fmt.Sprintf("Endpoint %q has no service.", name), endpointField(name, "service"), "Set service to a Compose service name.")
 	}
 	if !validPort(endpoint.TargetPort) {
-		return fmt.Errorf("endpoint %q target_port must be between 1 and 65535", name)
+		return validationProblem(fmt.Sprintf("Endpoint %q target_port %d is invalid.", name, endpoint.TargetPort), endpointField(name, "target_port"), "Set target_port between 1 and 65535.")
 	}
 	if !validPort(endpoint.PublicPort) {
-		return fmt.Errorf("endpoint %q public_port must be between 1 and 65535", name)
+		return validationProblem(fmt.Sprintf("Endpoint %q public_port %d is invalid.", name, endpoint.PublicPort), endpointField(name, "public_port"), "Set public_port between 1 and 65535.")
 	}
 	switch endpoint.Kind {
 	case EndpointKindHTTP:
 		if endpoint.PublicPort != 80 || endpoint.Scheme != "http" {
-			return fmt.Errorf("endpoint %q kind http must use public port 80 and scheme http", name)
+			return validationProblem(fmt.Sprintf("Endpoint %q has invalid HTTP defaults.", name), "endpoints."+name, "Remove public_port and scheme so HTTP uses port 80 and scheme http.")
 		}
 	case EndpointKindTCP:
 		if endpoint.Scheme != "" && !schemePattern.MatchString(endpoint.Scheme) {
-			return fmt.Errorf("endpoint %q scheme %q is not a valid URI scheme", name, endpoint.Scheme)
+			return validationProblem(fmt.Sprintf("Endpoint %q scheme %q is invalid.", name, endpoint.Scheme), endpointField(name, "scheme"), "Use a URI scheme beginning with a letter, or remove scheme.")
 		}
 	default:
-		return fmt.Errorf("endpoint %q kind %q must be http or tcp", name, endpoint.Kind)
+		return validationProblem(fmt.Sprintf("Endpoint %q kind %q is unsupported.", name, endpoint.Kind), endpointField(name, "kind"), "Set kind to http or tcp.")
 	}
 	return nil
 }

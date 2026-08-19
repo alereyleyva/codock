@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/alereyleyva/codock/internal/daemon"
+	"github.com/alereyleyva/codock/internal/diagnostics"
 	"github.com/alereyleyva/codock/internal/docker"
 	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/logging"
@@ -124,7 +125,7 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		AuthorizedUID:  authorizedUID,
 		BuildInfo:      buildInfo,
 		InstallationID: installationID,
-		Handler:        daemon.NewEnvironmentHandler(operations),
+		Handler:        daemon.NewEnvironmentHandler(operations, daemonDoctorRunner(paths, hostRuntime, operations)),
 		ErrorLog:       slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	})
 	if err != nil {
@@ -161,6 +162,18 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		logger.Info("daemon stopped")
 		return errors.Join(shutdownErr, serveErr)
 	}
+}
+
+func daemonDoctorRunner(paths platform.Paths, hostRuntime reconcile.HostRuntime, operations *daemon.OperationService) *diagnostics.Runner {
+	boundaries := diagnostics.DefaultBoundaries(paths)
+	boundaries.RetainedRoots = operations.DiagnosticRetainedRoots
+	boundaries.Endpoints = operations.DiagnosticEndpoints
+	boundaries.Resolver = operations.DiagnosticResolver
+	if _, unavailable := hostRuntime.(*reconcile.UnavailableHostRuntime); !unavailable {
+		boundaries.Gateway = func(context.Context) error { return nil }
+		boundaries.TCP = func(context.Context) error { return nil }
+	}
+	return diagnostics.NewRunner(diagnostics.SystemChecks(boundaries)...)
 }
 
 type daemonDockerEventSource struct{}

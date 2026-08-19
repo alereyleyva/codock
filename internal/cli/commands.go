@@ -33,6 +33,10 @@ type EndpointCommand struct {
 	Format      string
 }
 
+type DoctorCommand struct {
+	JSON bool
+}
+
 func ParseUpCommand(args []string) (UpCommand, error) {
 	flags := flag.NewFlagSet("up", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -118,4 +122,14 @@ func ParseEndpointCommand(args []string) (EndpointCommand, error) {
 		return EndpointCommand{}, errors.New("endpoint format is invalid")
 	}
 	return EndpointCommand{Name: name, Environment: resolved, Format: *format}, nil
+}
+
+func ParseDoctorCommand(args []string) (DoctorCommand, error) {
+	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	jsonOutput := flags.Bool("json", false, "write JSON output")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return DoctorCommand{}, errors.New("invalid doctor arguments")
+	}
+	return DoctorCommand{JSON: *jsonOutput}, nil
 }

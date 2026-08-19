@@ -296,6 +296,53 @@ Docker was not restarted because that would disrupt unrelated local workloads.
 This evidence is limited to macOS arm64, OrbStack, and the injected host adapter.
 The helper-backed macOS path and the release-host matrix remain open.
 
+## 2026-08-19 US5 Diagnostics Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T113-T114 validation and status contracts | PASS | Contract tests cover exact manifest and Compose resources, sorted service alternatives, close-match suggestions, target ports, unsafe publications, global names, unsupported networks, service failures, partial endpoints, and the release `ready`, `degraded`, and `failed` definitions. |
+| T115-T116 daemon and CLI contracts | PASS | The doctor route returns ordered, credential-safe checks with duration, impact, remediation, and warning confidence. Human and one-value JSON output keep primary results on stdout, leave stderr empty on completed diagnostics, exit 1 for failed checks, and exit 0 for warnings. |
+| T117 injected integration | PASS | Injected boundaries cover Docker, Compose, daemon protocol, private permissions, helper, loopback, port 80, resolver, gateway, TCP, retained roots, endpoint reachability, VPN, and rootless Docker. Confirmed failures are failed checks. Unconfirmed VPN and rootless limitations remain warnings. |
+| T118 and T127 scripted failures | PASS, AUTOMATED | All five SC-008 scripts identify the resource and next action. This is automated contract evidence, not the ten-participant usability result required by SC-008. |
+| T119-T126 implementation | PASS | Actionable problems flow through validation, operations, `up`, `down`, recovery, `ps`, and endpoint responses. The daemon exposes `POST /v1/doctor`, and the CLI renders human and JSON results without internal bindings. |
+
+Scripted outcomes:
+
+| Failure | Resource | Impact | Remediation | Classification |
+|---|---|---|---|---|
+| Manifest service typo | `endpoints.db.service` | Startup cannot map the endpoint to Compose | Use the suggested `database` service or one of the sorted available services | Confirmed validation failure |
+| Docker unavailable | `docker_engine` | Compose services cannot start or recover | Start Docker, wait for it to become ready, then rerun doctor | Failed check |
+| HTTP listener conflict | `127.0.0.1:80` | HTTP endpoints cannot be advertised | Stop the conflicting listener or repair helper enrollment, then rerun doctor | Failed check |
+| Resolver failure | `dev.test` | Stable endpoint names do not resolve | Repair managed resolver state, then rerun doctor | Failed check |
+| Partial endpoint startup | Exact endpoint when state provides it; otherwise `tracked endpoints` | One or more advertised endpoints cannot be used | Fix the endpoint blocker and rerun `codock up` | Failed check; environment is `degraded` if another endpoint works |
+| Possible VPN overlap | `127.80.0.0/16` | Loopback routing may be affected | Disconnect the VPN and rerun doctor to verify | Warning, `suspected` confidence |
+| Rootless Docker | Selected local Docker context | Host publication behavior may be restricted | Verify port 80 and canonical TCP listeners | Warning, `likely` confidence |
+
+Checks run in this order: platform, architecture, Docker Engine, Docker Compose, Docker context, rootless Docker, daemon protocol, private permissions, host helper, loopback range, port 80, resolver, gateway, TCP forwarding, retained roots, endpoint reachability, and VPN overlap.
+
+Commands and outcomes:
+
+```text
+go test ./... -count=1                                               PASS
+go test -race ./... -count=1                                         PASS
+go test ./test/contract -count=1                                     PASS
+go test -tags=integration ./test/integration \
+  -run '^TestDoctorInjectedCapabilityBoundaries$' -count=1           PASS
+go test -tags=integration ./test/integration \
+  -run '^Test(DoctorInjectedCapabilityBoundaries|EnvironmentReservation|MachineOutput|HTTPGateway$|TCPProxyPreservesBidirectionalForwardingAndHalfClose|TCPProxyReplacesUpstreamForNewConnections|TCPProxyCancellationClosesListenerAndActiveConnections)' \
+  -count=1                                                            PASS
+go test -tags=e2e ./test/e2e \
+  -run '^TestSC008ScriptedFirstUserFailures$' -count=1                PASS
+go vet ./...                                                          PASS
+```
+
+The full Docker-tagged integration attempt timed out after 120 seconds.
+`docker info` returned client 29.4.0 and context `orbstack`, but its server section did not return within 20 seconds.
+Docker-backed checks are therefore unavailable for this slice, not skipped or reported as passing.
+The injected Docker boundary still ran and verified the required failed status, impact, and startup remediation.
+One aggregate unit attempt also stalled while entering the existing untagged gateway integration package.
+That package passed alone in 0.546 seconds, and the full unit command then passed on a clean rerun.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

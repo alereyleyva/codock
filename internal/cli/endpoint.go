@@ -52,6 +52,10 @@ func runEndpoint(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	if err != nil {
 		return renderCommandError(stderr, err)
 	}
+	if endpoint.Problem != nil || endpoint.Status == "unavailable" {
+		renderProblemHuman(stderr, endpoint.Problem)
+		return 1
+	}
 	if err := renderEndpoint(stdout, endpoint, command.Format); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error())
 		return 2

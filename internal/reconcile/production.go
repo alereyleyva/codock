@@ -236,7 +236,7 @@ func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) 
 		},
 	}
 	closeGraph = false
-	return Plan{Endpoints: append([]domain.Endpoint(nil), accepted.Endpoints...), Value: value}, nil
+	return Plan{Services: append([]domain.Service(nil), accepted.Services...), Endpoints: append([]domain.Endpoint(nil), accepted.Endpoints...), Value: value}, nil
 }
 
 func (adapter *ProductionAdapter) PersistPending(ctx context.Context, request Request, plan Plan) error {
@@ -342,7 +342,7 @@ func (adapter *ProductionAdapter) ObserveApplied(ctx context.Context, request Re
 			Metadata: map[string]any{"service": container.Labels[docker.LabelComposeService]}, CreatedAt: now, LastObservedAt: now,
 		})
 	}
-	return Plan{Endpoints: append([]domain.Endpoint(nil), prepared.accepted.Endpoints...), Value: prepared}, nil
+	return Plan{Services: append([]domain.Service(nil), prepared.accepted.Services...), Endpoints: append([]domain.Endpoint(nil), prepared.accepted.Endpoints...), Value: prepared}, nil
 }
 
 func (adapter *ProductionAdapter) observeVolumes(ctx context.Context, request Request, claims []domain.VolumeClaim, names map[string]string, observedAt time.Time) ([]domain.VolumeClaim, error) {

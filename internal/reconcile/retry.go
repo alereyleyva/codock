@@ -64,6 +64,10 @@ func (blocker *Blocker) Error() string {
 
 func (policy RetryPolicy) Decide(startedAt, now time.Time, attempt int, failure error) RetryDecision {
 	policy = policy.normalized()
+	var problem *domain.Problem
+	if errors.As(failure, &problem) && (problem.Code == domain.ErrorCodeInvalidArgument || problem.Code == domain.ErrorCodeComposeServiceMissing) {
+		return RetryDecision{Blocked: true, Code: problem.Code, Message: problem.Message, Remediation: problem.Remediation}
+	}
 	var blocker *Blocker
 	if errors.As(failure, &blocker) && blocker.verified {
 		return RetryDecision{Blocked: true, Code: blocker.code, Message: blocker.message, Remediation: blocker.remediation}

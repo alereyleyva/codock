@@ -30,12 +30,13 @@ type psServiceOutput struct {
 }
 
 type psEndpointOutput struct {
-	Name   string                `json:"name"`
-	Kind   domain.EndpointKind   `json:"kind"`
-	Status domain.EndpointStatus `json:"status"`
-	Host   string                `json:"host"`
-	Port   int                   `json:"port"`
-	Scheme string                `json:"scheme,omitempty"`
+	Name    string                `json:"name"`
+	Kind    domain.EndpointKind   `json:"kind"`
+	Status  domain.EndpointStatus `json:"status"`
+	Host    string                `json:"host"`
+	Port    int                   `json:"port"`
+	Scheme  string                `json:"scheme,omitempty"`
+	Problem *domain.Problem       `json:"problem,omitempty"`
 }
 
 func renderPSJSON(writer io.Writer, listed daemon.EnvironmentListResponse, project, environment string) error {
@@ -50,6 +51,13 @@ func renderPSHuman(writer io.Writer, listed daemon.EnvironmentListResponse, proj
 		for _, service := range environment.Services {
 			for _, endpoint := range service.Endpoints {
 				rows = append(rows, []string{environment.Project, environment.Environment, service.Name, string(endpoint.Status), psEndpointValue(endpoint)})
+			}
+		}
+	}
+	for _, environment := range output.Environments {
+		for _, service := range environment.Services {
+			for _, endpoint := range service.Endpoints {
+				renderProblemHuman(writer, endpoint.Problem)
 			}
 		}
 	}
@@ -84,7 +92,7 @@ func sortedPSOutput(listed daemon.EnvironmentListResponse, project, environment 
 			for _, endpoint := range service.Endpoints {
 				endpoints = append(endpoints, psEndpointOutput{
 					Name: endpoint.Name, Kind: endpoint.Kind, Status: endpoint.Status,
-					Host: endpoint.Host, Port: endpoint.Port, Scheme: endpoint.Scheme,
+					Host: endpoint.Host, Port: endpoint.Port, Scheme: endpoint.Scheme, Problem: endpoint.Problem,
 				})
 			}
 			sort.Slice(endpoints, func(left, right int) bool { return endpoints[left].Name < endpoints[right].Name })

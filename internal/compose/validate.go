@@ -25,25 +25,26 @@ type ValidationOptions struct {
 
 func Validate(model *Model, options ValidationOptions) error {
 	if model == nil || model.Data == nil {
-		return fmt.Errorf("%w: model is required", ErrInvalidModel)
+		return invalidComposeProblem("The effective Compose model is missing.", "compose", "Run docker compose config and fix the reported Compose error.", nil)
 	}
 	if err := validateLocalDockerEndpoint(options.DockerEndpoint); err != nil {
 		return err
 	}
 	services, ok := model.Data["services"].(map[string]any)
 	if !ok || len(services) == 0 {
-		return fmt.Errorf("%w: at least one service is required", ErrInvalidModel)
+		return invalidComposeProblem("The effective Compose model has no services.", "services", "Define at least one Compose service.", nil)
 	}
-	for serviceName, rawService := range services {
+	for _, serviceName := range sortedKeys(services) {
+		rawService := services[serviceName]
 		service, ok := rawService.(map[string]any)
 		if !ok {
-			return fmt.Errorf("%w: service %q is not an object", ErrInvalidModel, serviceName)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q is not an object.", serviceName), "services."+serviceName, "Replace it with a valid Compose service definition.", nil)
 		}
 		if networkMode, _ := service["network_mode"].(string); networkMode == "host" {
-			return fmt.Errorf("%w: service %q uses unsupported host networking", ErrInvalidModel, serviceName)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q uses unsupported host networking.", serviceName), "services."+serviceName+".network_mode", "Remove network_mode: host and use a project-scoped bridge network.", nil)
 		}
 		if containerName, _ := service["container_name"].(string); containerName != "" {
-			return fmt.Errorf("%w: service %q declares global container_name %q", ErrInvalidModel, serviceName, containerName)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q declares global container name %q.", serviceName, containerName), "services."+serviceName+".container_name", "Remove container_name so Compose can isolate each Codock environment.", nil)
 		}
 		if err := validateServicePorts(serviceName, service["ports"], options.ManagedPorts); err != nil {
 			return err
@@ -59,13 +60,18 @@ func Validate(model *Model, options ValidationOptions) error {
 	for _, endpoint := range options.Endpoints {
 		service, ok := services[endpoint.Service].(map[string]any)
 		if !ok {
-			return fmt.Errorf("%w: endpoint %q references missing service %q", ErrInvalidModel, endpoint.Name, endpoint.Service)
+			return missingServiceProblem(endpoint, services)
 		}
 		if endpoint.Target < 1 || endpoint.Target > 65535 {
-			return fmt.Errorf("%w: endpoint %q target %d is outside 1-65535", ErrInvalidModel, endpoint.Name, endpoint.Target)
+			return invalidComposeProblem(fmt.Sprintf("Endpoint %q target port %d is outside 1-65535.", endpoint.Name, endpoint.Target), "endpoints."+endpoint.Name+".target_port", "Set target_port to the service port between 1 and 65535.", nil)
 		}
 		if !serviceExposesTarget(service, endpoint.Target) {
-			return fmt.Errorf("%w: endpoint %q target %d is not exposed by service %q", ErrInvalidModel, endpoint.Name, endpoint.Target, endpoint.Service)
+			available := exposedTargets(service)
+			remediation := fmt.Sprintf("Expose port %d on service %q or change the endpoint target_port.", endpoint.Target, endpoint.Service)
+			if len(available) > 0 {
+				remediation = "Set target_port to an exposed service port: " + strings.Join(available, ", ") + "."
+			}
+			return invalidComposeProblem(fmt.Sprintf("Endpoint %q target port %d is not exposed by service %q.", endpoint.Name, endpoint.Target, endpoint.Service), "endpoints."+endpoint.Name+".target_port", remediation, map[string]any{"exposed_ports": available})
 		}
 	}
 	return nil
@@ -77,7 +83,7 @@ func validateLocalDockerEndpoint(endpoint string) error {
 	}
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Scheme != "unix" || parsed.Path == "" {
-		return fmt.Errorf("%w: Docker endpoint %q is not a local Unix socket", ErrInvalidModel, endpoint)
+		return invalidComposeProblem("The selected Docker context is not local.", "docker.context", "Select a local Unix-socket Docker context and retry.", nil)
 	}
 	return nil
 }
@@ -87,16 +93,16 @@ func validateServicePorts(serviceName string, raw any, managedPorts []ManagedPor
 	for _, rawPort := range ports {
 		port, ok := rawPort.(map[string]any)
 		if !ok {
-			return fmt.Errorf("%w: service %q has a non-canonical port", ErrInvalidModel, serviceName)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q has a non-canonical port publication.", serviceName), "services."+serviceName+".ports", "Run docker compose config and correct the service port declaration.", nil)
 		}
 		target, ok := integerValue(port["target"])
 		if !ok || target < 1 || target > 65535 {
-			return fmt.Errorf("%w: service %q has an invalid target port", ErrInvalidModel, serviceName)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q has an invalid target port.", serviceName), "services."+serviceName+".ports", "Set every target port between 1 and 65535.", nil)
 		}
 		hostIP, _ := port["host_ip"].(string)
 		address, err := netip.ParseAddr(hostIP)
 		if (err != nil || !address.IsLoopback()) && !isManagedPort(serviceName, target, port, managedPorts) {
-			return fmt.Errorf("%w: service %q target %d has wildcard or non-loopback publication %q", ErrInvalidModel, serviceName, target, hostIP)
+			return invalidComposeProblem(fmt.Sprintf("Compose service %q publishes target %d outside loopback.", serviceName, target), "services."+serviceName+".ports", "Bind the publication to 127.0.0.1 or let Codock manage this endpoint publication.", nil)
 		}
 	}
 	return nil
@@ -121,17 +127,20 @@ func isManagedPort(serviceName string, target int, port map[string]any, managedP
 
 func validateGlobalDefinitions(kind string, raw any, rejectExternal bool, projectName string) error {
 	definitions, _ := raw.(map[string]any)
-	for key, rawDefinition := range definitions {
+	for _, key := range sortedKeys(definitions) {
+		rawDefinition := definitions[key]
 		definition, ok := rawDefinition.(map[string]any)
 		if !ok {
 			continue
 		}
 		if name, _ := definition["name"].(string); name != "" && name != projectName+"_"+key {
-			return fmt.Errorf("%w: %s %q declares global name %q", ErrInvalidModel, kind, key, name)
+			resourceKind := kind + "s"
+			return invalidComposeProblem(fmt.Sprintf("Compose %s %q declares global name %q.", kind, key, name), resourceKind+"."+key+".name", "Remove the name field so Compose creates a project-scoped "+kind+".", nil)
 		}
 		if rejectExternal {
 			if external, _ := definition["external"].(bool); external {
-				return fmt.Errorf("%w: %s %q is external", ErrInvalidModel, kind, key)
+				resourceKind := kind + "s"
+				return invalidComposeProblem(fmt.Sprintf("Compose %s %q is external.", kind, key), resourceKind+"."+key+".external", "Use a project-scoped network instead of an external shared network.", nil)
 			}
 		}
 	}
