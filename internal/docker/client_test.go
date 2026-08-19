@@ -145,13 +145,16 @@ func TestVerifyVolumeOwnershipRequiresTokenAndComposeVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	delete(labels, LabelVolumeToken)
-	err := VerifyVolumeOwnership(labels, expected)
-	if !errors.Is(err, ErrOwnershipMismatch) {
-		t.Fatalf("VerifyVolumeOwnership() error = %v, want ErrOwnershipMismatch", err)
-	}
-	if strings.Contains(err.Error(), expected.Token) {
-		t.Fatalf("VerifyVolumeOwnership() exposed ownership token: %q", err)
+	for _, label := range []string{LabelInstallation, LabelEnvironment, LabelVolumeToken, LabelComposeProject, LabelComposeVolume} {
+		changed := cloneLabels(labels)
+		changed[label] = "wrong"
+		err := VerifyVolumeOwnership(changed, expected)
+		if !errors.Is(err, ErrOwnershipMismatch) {
+			t.Errorf("VerifyVolumeOwnership() with changed %s error = %v", label, err)
+		}
+		if strings.Contains(err.Error(), expected.Token) {
+			t.Fatalf("VerifyVolumeOwnership() exposed ownership token: %q", err)
+		}
 	}
 }
 

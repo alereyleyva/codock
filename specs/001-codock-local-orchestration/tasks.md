@@ -190,29 +190,29 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Tests
 
-- [ ] T093 [P] [US4] Write down, delete-volumes, ownership-token, ambiguous-volume, bind-mount, and external-volume state tests in internal/state/down_test.go and internal/state/volumes_test.go
-- [ ] T094 [P] [US4] Write Compose down and source-less labeled Docker cleanup integration tests in test/integration/down_test.go
-- [ ] T095 [P] [US4] Write service recreation and Docker event rediscovery integration tests in test/integration/recreation_test.go
-- [ ] T096 [P] [US4] Write daemon, Docker, and container restart recovery tests with stable allocations and a 30-second bound in test/e2e/recovery_test.go
-- [ ] T097 [P] [US4] Write crash-window tests after every up/down external phase and ownership recheck in test/e2e/interrupted_operations_test.go
-- [ ] T098 [P] [US4] Write 20-trial owned-volume deletion and ambiguous-data preservation tests in test/e2e/volume_safety_test.go
-- [ ] T099 [P] [US4] Write moved/deleted project, `--project`, `--forget`, tombstone idempotency, and source-less no-volume-delete tests in test/e2e/moved_project_test.go
-- [ ] T100 [P] [US4] Write cross-environment shutdown isolation tests in test/e2e/down_isolation_test.go
+- [X] T093 [P] [US4] Write down, delete-volumes, ownership-token, ambiguous-volume, bind-mount, and external-volume state tests in internal/state/down_test.go and internal/state/volumes_test.go
+- [X] T094 [P] [US4] Write Compose down and source-less labeled Docker cleanup integration tests in test/integration/down_test.go
+- [X] T095 [P] [US4] Write service recreation and Docker event rediscovery integration tests in test/integration/recreation_test.go
+- [X] T096 [P] [US4] Write daemon, Docker, and container restart recovery tests with stable allocations and a 30-second bound in test/e2e/recovery_test.go
+- [X] T097 [P] [US4] Write crash-window tests after every up/down external phase and ownership recheck in test/e2e/interrupted_operations_test.go
+- [X] T098 [P] [US4] Write 20-trial owned-volume deletion and ambiguous-data preservation tests in test/e2e/volume_safety_test.go
+- [X] T099 [P] [US4] Write moved/deleted project, `--project`, `--forget`, tombstone idempotency, and source-less no-volume-delete tests in test/e2e/moved_project_test.go
+- [X] T100 [P] [US4] Write cross-environment shutdown isolation tests in test/e2e/down_isolation_test.go
 
 ### Implementation
 
-- [ ] T101 [P] [US4] Implement precommitted random volume claims, generated ownership labels, post-up classification, and deletion eligibility in internal/state/volumes.go
-- [ ] T102 [US4] Implement ownership-verified Compose down, endpoint withdrawal, allocation retention, and preserved-volume results in internal/reconcile/down.go
-- [ ] T103 [US4] Implement `--volumes` deletion using durable claims plus current Docker, Compose, installation, environment, and token labels in internal/reconcile/volumes.go
-- [ ] T104 [P] [US4] Implement Docker event coalescing, service recreation observation, and upstream rebinding in internal/reconcile/events.go
-- [ ] T105 [US4] Implement startup observation and restoration of routes, aliases, resolver records, listeners, and endpoint statuses in internal/reconcile/recovery.go
-- [ ] T106 [US4] Implement bounded retries, next-attempt persistence, independently verified blocker handling, and 30-second recovery tracking in internal/reconcile/retry.go
-- [ ] T107 [US4] Persist external phase progress and observe-before-retry checkpoints for crash-safe up and down in internal/state/checkpoints.go and internal/reconcile/checkpoints.go
-- [ ] T108 [US4] Implement source-less container/network cleanup with exact ownership labels and refusal on ambiguity in internal/docker/recovery.go
-- [ ] T109 [US4] Implement retained-identity release, allocation release, generated-artifact cleanup, and bounded tombstones in internal/state/forget.go and internal/reconcile/forget.go
-- [ ] T110 [US4] Implement daemon down submission for discovered roots and unique tracked project selection, including delete and forget semantics, in internal/daemon/environments.go
-- [ ] T111 [US4] Implement `codock down`, `--project`, `--env`, `--volumes`, `--forget`, human/JSON results, and partial-removal exits in internal/cli/down.go
-- [ ] T112 [US4] Run 20 recovery, interruption, and volume-safety trials on each available release host and record timing and ownership evidence in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T101 [P] [US4] Implement precommitted random volume claims, generated ownership labels, post-up classification, and deletion eligibility in internal/state/volumes.go
+- [X] T102 [US4] Implement ownership-verified Compose down, endpoint withdrawal, allocation retention, and preserved-volume results in internal/reconcile/down.go
+- [X] T103 [US4] Implement `--volumes` deletion using durable claims plus current Docker, Compose, installation, environment, and token labels in internal/reconcile/volumes.go
+- [X] T104 [P] [US4] Implement Docker event coalescing, service recreation observation, and upstream rebinding in internal/reconcile/events.go
+- [X] T105 [US4] Implement startup observation and restoration of routes, aliases, resolver records, listeners, and endpoint statuses in internal/reconcile/recovery.go
+- [X] T106 [US4] Implement bounded retries, next-attempt persistence, independently verified blocker handling, and 30-second recovery tracking in internal/reconcile/retry.go
+- [X] T107 [US4] Persist external phase progress and observe-before-retry checkpoints for crash-safe up and down in internal/state/checkpoints.go and internal/reconcile/checkpoints.go
+- [X] T108 [US4] Implement source-less container/network cleanup with exact ownership labels and refusal on ambiguity in internal/docker/recovery.go
+- [X] T109 [US4] Implement retained-identity release, allocation release, generated-artifact cleanup, and bounded tombstones in internal/state/forget.go and internal/reconcile/forget.go
+- [X] T110 [US4] Implement daemon down submission for discovered roots and unique tracked project selection, including delete and forget semantics, in internal/daemon/environments.go
+- [X] T111 [US4] Implement `codock down`, `--project`, `--env`, `--volumes`, `--forget`, human/JSON results, and partial-removal exits in internal/cli/down.go
+- [X] T112 [US4] Run 20 recovery, interruption, and volume-safety trials on each available release host and record timing and ownership evidence in specs/001-codock-local-orchestration/runtime-validation.md
 
 **Checkpoint**: Endpoint identities survive lifecycle changes, normal down preserves data, explicit deletion removes only proven owned volumes, and interrupted operations converge.
 

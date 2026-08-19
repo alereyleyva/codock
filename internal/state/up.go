@@ -329,7 +329,9 @@ func (store *Store) persistAcceptedResources(ctx context.Context, environment do
 		if err != nil {
 			return fmt.Errorf("load accepted resource %q: %w", resource.ExternalID, err)
 		}
-		if resource.InstallationID != current.InstallationID || resource.EnvironmentID != current.EnvironmentID || resource.Kind != current.Kind || resource.OwnershipToken != current.OwnershipToken {
+		sameOwner := resource.InstallationID == current.InstallationID && resource.EnvironmentID == current.EnvironmentID && resource.Kind == current.Kind
+		rotatingGeneratedDigest := resource.Kind == domain.ManagedResourceKindGeneratedFile && resource.Provider == domain.ResourceProviderFilesystem && current.Provider == domain.ResourceProviderFilesystem
+		if !sameOwner || (resource.OwnershipToken != current.OwnershipToken && !rotatingGeneratedDigest) {
 			return fmt.Errorf("accepted resource %q does not match retained ownership", resource.ExternalID)
 		}
 		if resource.LastObservedAt.Before(current.LastObservedAt) {
@@ -339,7 +341,7 @@ func (store *Store) persistAcceptedResources(ctx context.Context, environment do
 		if err != nil {
 			return fmt.Errorf("encode accepted resource %q: %w", resource.ExternalID, err)
 		}
-		if err := store.exec(ctx, `UPDATE managed_resources SET desired_generation = ?, metadata = ?, last_observed_at = ? WHERE id = ?`, resource.DesiredGeneration, metadata, encodeTime(resource.LastObservedAt), current.ID); err != nil {
+		if err := store.exec(ctx, `UPDATE managed_resources SET ownership_token = ?, desired_generation = ?, metadata = ?, last_observed_at = ? WHERE id = ?`, resource.OwnershipToken, resource.DesiredGeneration, metadata, encodeTime(resource.LastObservedAt), current.ID); err != nil {
 			return fmt.Errorf("persist accepted resource %q: %w", resource.ExternalID, err)
 		}
 	}

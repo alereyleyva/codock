@@ -16,6 +16,7 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/volume"
 	dockerclient "github.com/docker/docker/client"
+	"github.com/docker/docker/errdefs"
 )
 
 const (
@@ -286,6 +287,20 @@ func (client *Client) InspectVolume(ctx context.Context, identifier string) (Vol
 		return Volume{}, operationError("inspect Docker volume", err)
 	}
 	return volumeSnapshot(inspection), nil
+}
+
+func (client *Client) RemoveVolume(ctx context.Context, identifier string) error {
+	if client == nil || client.engine == nil || ctx == nil || strings.TrimSpace(identifier) == "" {
+		return operationError("remove Docker volume", errors.New("Docker client, context, and volume are required"))
+	}
+	if err := client.engine.VolumeRemove(ctx, identifier, false); err != nil {
+		return operationError("remove Docker volume", err)
+	}
+	return nil
+}
+
+func IsNotFound(err error) bool {
+	return errdefs.IsNotFound(err)
 }
 
 func (client *Client) DiscoverBinding(ctx context.Context, identifier string, targetPort int, protocol string) (Binding, error) {

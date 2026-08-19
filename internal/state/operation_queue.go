@@ -9,7 +9,7 @@ import (
 
 func (store *Store) NextEnvironmentOperation(ctx context.Context, environmentID domain.ID) (domain.Operation, error) {
 	var operationID domain.ID
-	if err := store.queryRow(ctx, `SELECT id FROM operations WHERE environment_id = ? AND action = 'up' AND status IN ('running', 'queued') ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, target_generation, created_at, id LIMIT 1`, environmentID).Scan(&operationID); err != nil {
+	if err := store.queryRow(ctx, `SELECT id FROM operations WHERE environment_id = ? AND action IN ('up', 'down', 'down_volumes', 'forget', 'reconcile') AND status IN ('running', 'queued') ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, target_generation, created_at, id LIMIT 1`, environmentID).Scan(&operationID); err != nil {
 		return domain.Operation{}, err
 	}
 	return store.Operation(ctx, operationID)

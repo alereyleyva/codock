@@ -57,6 +57,8 @@ type productionPlan struct {
 	accepted state.AcceptedUp
 	artifact domain.GeneratedArtifact
 	request  compose.LifecycleRequest
+	claims   []domain.VolumeClaim
+	volumes  map[string]string
 }
 
 func NewProductionAdapter(options ProductionOptions) (*ProductionAdapter, error) {
@@ -75,7 +77,7 @@ func NewProductionAdapter(options ProductionOptions) (*ProductionAdapter, error)
 
 func (adapter *ProductionAdapter) Observe(ctx context.Context, subsystem Subsystem, request Request) error {
 	if subsystem != SubsystemCompose && subsystem != SubsystemDocker {
-		return adapter.host.Observe(ctx, subsystem, request)
+		return classifyRecoveryError(adapter.host.Observe(ctx, subsystem, request))
 	}
 	containers, err := adapter.docker.ListManagedContainers(ctx, map[string]string{
 		docker.LabelInstallation: string(request.InstallationID), docker.LabelEnvironment: string(request.EnvironmentID),
@@ -96,6 +98,30 @@ func (adapter *ProductionAdapter) Observe(ctx context.Context, subsystem Subsyst
 		}
 	}
 	return nil
+}
+
+func (adapter *ProductionAdapter) ObserveOperationCheckpoints(ctx context.Context, request Request) error {
+	containers, err := adapter.docker.ListManagedContainers(ctx, map[string]string{
+		docker.LabelInstallation: string(request.InstallationID), docker.LabelEnvironment: string(request.EnvironmentID),
+	})
+	if err != nil {
+		return err
+	}
+	evidence := sha256.New()
+	_, _ = evidence.Write([]byte(string(request.InstallationID) + "\x00" + string(request.EnvironmentID) + "\x00" + strconv.FormatInt(request.Generation, 10)))
+	for _, container := range containers {
+		_, _ = evidence.Write([]byte("\x00" + container.ID + "\x00" + container.Labels[docker.LabelComposeProject] + "\x00" + container.Labels[docker.LabelGeneration]))
+	}
+	return adapter.store.ObserveOperationExternalPhases(ctx, request.OperationID, evidence.Sum(nil), adapter.now().UTC())
+}
+
+func (adapter *ProductionAdapter) BeginExternalPhase(ctx context.Context, request Request, phase string, ownershipVerified bool) error {
+	return adapter.store.BeginExternalPhase(ctx, request.OperationID, phase, ownershipVerified, adapter.now().UTC())
+}
+
+func (adapter *ProductionAdapter) CompleteExternalPhase(ctx context.Context, request Request, phase string) error {
+	evidence := sha256.Sum256([]byte(string(request.OperationID) + "\x00" + phase + "\x00" + strconv.FormatInt(request.Generation, 10)))
+	return adapter.store.CompleteExternalPhase(ctx, request.OperationID, phase, evidence[:], adapter.now().UTC())
 }
 
 func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) (Plan, error) {
@@ -138,8 +164,27 @@ func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) 
 	}); err != nil {
 		return Plan{}, err
 	}
+	now := adapter.now().UTC()
+	volumeDeclarations, volumeNames, err := composeVolumeDeclarations(sourceModel, request.ComposeProjectName)
+	if err != nil {
+		return Plan{}, err
+	}
+	volumeClaims, err := adapter.store.PrecommitVolumeClaims(ctx, request.EnvironmentID, volumeDeclarations, now)
+	if err != nil {
+		return Plan{}, err
+	}
+	volumeClaims, err = adapter.observeVolumes(ctx, request, volumeClaims, volumeNames, now)
+	if err != nil {
+		return Plan{}, err
+	}
+	volumeTokens := make(map[string]string)
+	for _, claim := range volumeClaims {
+		if claim.Class == domain.VolumeClassEnvironmentOwned {
+			volumeTokens[claim.ComposeKey] = claim.OwnershipToken
+		}
+	}
 	generated, err := compose.GenerateOverride(sourceModel, compose.OverrideOptions{
-		InstallationID: string(request.InstallationID), EnvironmentID: string(request.EnvironmentID), Generation: request.Generation, ManagedPorts: managedPorts,
+		InstallationID: string(request.InstallationID), EnvironmentID: string(request.EnvironmentID), Generation: request.Generation, ManagedPorts: managedPorts, VolumeTokens: volumeTokens,
 	})
 	if err != nil {
 		return Plan{}, err
@@ -167,7 +212,6 @@ func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) 
 		runtimeModel.Close()
 		return Plan{}, err
 	}
-	now := adapter.now().UTC()
 	artifact := domain.GeneratedArtifact{
 		ID: stableID(request.EnvironmentID, "artifact", strconv.FormatInt(request.Generation, 10)), EnvironmentID: request.EnvironmentID,
 		Kind: domain.GeneratedArtifactKindComposeOverride, Path: artifactPath, ContentDigest: generated.Digest[:], Generation: request.Generation, CreatedAt: now,
@@ -185,7 +229,7 @@ func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) 
 		return Plan{}, compose.ErrSourceChanged
 	}
 	value := &productionPlan{
-		graph: graph, runtime: runtimeModel, override: generated, accepted: accepted, artifact: artifact,
+		graph: graph, runtime: runtimeModel, override: generated, accepted: accepted, artifact: artifact, claims: volumeClaims, volumes: volumeNames,
 		request: compose.LifecycleRequest{
 			Runtime: runtimeModel, ProjectDirectory: request.ProjectRoot, ProjectName: request.ComposeProjectName,
 			DockerContext: dockerContextName(adapter.docker.Runtime()), Wait: true,
@@ -227,6 +271,10 @@ func (adapter *ProductionAdapter) ComposeUp(ctx context.Context, _ Request, plan
 
 func (adapter *ProductionAdapter) ObserveApplied(ctx context.Context, request Request, plan Plan) (Plan, error) {
 	prepared, err := productionPlanValue(plan)
+	if err != nil {
+		return Plan{}, err
+	}
+	prepared.claims, err = adapter.observeVolumes(ctx, request, prepared.claims, prepared.volumes, adapter.now().UTC())
 	if err != nil {
 		return Plan{}, err
 	}
@@ -297,16 +345,76 @@ func (adapter *ProductionAdapter) ObserveApplied(ctx context.Context, request Re
 	return Plan{Endpoints: append([]domain.Endpoint(nil), prepared.accepted.Endpoints...), Value: prepared}, nil
 }
 
+func (adapter *ProductionAdapter) observeVolumes(ctx context.Context, request Request, claims []domain.VolumeClaim, names map[string]string, observedAt time.Time) ([]domain.VolumeClaim, error) {
+	observedClaims := append([]domain.VolumeClaim(nil), claims...)
+	for index, claim := range observedClaims {
+		if claim.Class != domain.VolumeClassEnvironmentOwned && claim.Class != domain.VolumeClassExternal {
+			continue
+		}
+		name := names[claim.ComposeKey]
+		if name == "" {
+			return nil, fmt.Errorf("volume %q has no Docker identity", claim.ComposeKey)
+		}
+		volume, err := adapter.docker.InspectVolume(ctx, name)
+		if docker.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		verified := false
+		if claim.Class == domain.VolumeClassEnvironmentOwned && volume.Name == name {
+			verified = docker.VerifyVolumeOwnership(volume.Labels, docker.VolumeOwnership{
+				InstallationID: string(request.InstallationID), EnvironmentID: string(request.EnvironmentID), Token: claim.OwnershipToken,
+				ComposeProject: request.ComposeProjectName, ComposeVolume: claim.ComposeKey,
+			}) == nil
+		}
+		observedClaims[index], err = adapter.store.ObserveVolumeClaim(ctx, claim.ID, name, verified, observedAt)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return observedClaims, nil
+}
+
+func composeVolumeDeclarations(model *compose.Model, composeProjectName string) ([]state.VolumeDeclaration, map[string]string, error) {
+	volumes, _ := model.Data["volumes"].(map[string]any)
+	keys := make([]string, 0, len(volumes))
+	for key := range volumes {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	declarations := make([]state.VolumeDeclaration, 0, len(keys))
+	names := make(map[string]string, len(keys))
+	for _, key := range keys {
+		definition, ok := volumes[key].(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf("volume %q is not canonical", key)
+		}
+		class := domain.VolumeClassEnvironmentOwned
+		if external, _ := definition["external"].(bool); external {
+			class = domain.VolumeClassExternal
+		}
+		name, _ := definition["name"].(string)
+		if name == "" {
+			name = composeProjectName + "_" + key
+		}
+		declarations = append(declarations, state.VolumeDeclaration{ComposeKey: key, Class: class})
+		names[key] = name
+	}
+	return declarations, names, nil
+}
+
 func (adapter *ProductionAdapter) ReconcileResolver(ctx context.Context, request Request, plan Plan) error {
-	return adapter.host.ReconcileResolver(ctx, request, plan.Endpoints)
+	return classifyRecoveryError(adapter.host.ReconcileResolver(ctx, request, plan.Endpoints))
 }
 
 func (adapter *ProductionAdapter) ReconcileHTTP(ctx context.Context, request Request, plan Plan) error {
-	return adapter.host.ReconcileHTTP(ctx, request, plan.Endpoints)
+	return classifyRecoveryError(adapter.host.ReconcileHTTP(ctx, request, plan.Endpoints))
 }
 
 func (adapter *ProductionAdapter) ReconcileTCP(ctx context.Context, request Request, plan Plan) error {
-	return adapter.host.ReconcileTCP(ctx, request, plan.Endpoints)
+	return classifyRecoveryError(adapter.host.ReconcileTCP(ctx, request, plan.Endpoints))
 }
 
 func (adapter *ProductionAdapter) Reachability(ctx context.Context, request Request, plan Plan) map[domain.ID]error {

@@ -33,16 +33,19 @@ import (
 )
 
 type injectedHostHarness struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	service  *daemon.OperationService
-	store    *state.Store
-	docker   *docker.Client
-	host     *injectedHost
-	projects map[string]string
-	mu       sync.Mutex
-	results  map[string]e2eResult
-	runner   *recordingUpRunner
+	ctx           context.Context
+	cancel        context.CancelFunc
+	serviceCancel context.CancelFunc
+	service       *daemon.OperationService
+	store         *state.Store
+	docker        *docker.Client
+	host          *injectedHost
+	projects      map[string]string
+	mu            sync.Mutex
+	results       map[string]e2eResult
+	runner        *recordingUpRunner
+	events        bool
+	paths         platform.Paths
 }
 
 type e2eResult struct {
@@ -62,13 +65,23 @@ type injectedHost struct {
 
 type recordingUpRunner struct {
 	runner daemon.UpRunner
+	down   daemon.DownRunner
 	mu     sync.Mutex
 	errors map[string]error
 }
 
 func newInjectedHostHarness(t *testing.T, parent context.Context) *injectedHostHarness {
+	return newInjectedHostHarnessOptions(t, parent, false)
+}
+
+func newRecoveryHostHarness(t *testing.T, parent context.Context) *injectedHostHarness {
+	return newInjectedHostHarnessOptions(t, parent, true)
+}
+
+func newInjectedHostHarnessOptions(t *testing.T, parent context.Context, events bool) *injectedHostHarness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)
+	serviceCtx, serviceCancel := context.WithCancel(ctx)
 	root := t.TempDir()
 	paths := platform.Paths{
 		ConfigDir: filepath.Join(root, "config"), StateDir: filepath.Join(root, "state"), RuntimeDir: filepath.Join(root, "runtime"),
@@ -99,15 +112,18 @@ func newInjectedHostHarness(t *testing.T, parent context.Context) *injectedHostH
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := &recordingUpRunner{runner: reconcile.NewUpReconciler(production), errors: make(map[string]error)}
+	recorder := &recordingUpRunner{runner: reconcile.NewUpReconciler(production), down: reconcile.NewDownReconciler(production), errors: make(map[string]error)}
 	service, err := daemon.NewOperationService(daemon.OperationServiceOptions{
-		Context: ctx, InstallationID: "e2e-installation", Store: store, Reconciler: recorder,
+		Context: serviceCtx, InstallationID: "e2e-installation", Store: store, Reconciler: recorder,
+		DownReconciler: recorder, GeneratedRoot: paths.GeneratedDir,
+		DockerEvents: eventSource(events, dockerClient),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness := &injectedHostHarness{ctx: ctx, cancel: cancel, service: service, store: store, docker: dockerClient, host: host, projects: make(map[string]string), results: make(map[string]e2eResult), runner: recorder}
+	harness := &injectedHostHarness{ctx: ctx, cancel: cancel, serviceCancel: serviceCancel, service: service, store: store, docker: dockerClient, host: host, projects: make(map[string]string), results: make(map[string]e2eResult), runner: recorder, events: events, paths: paths}
 	t.Cleanup(func() {
+		serviceCancel()
 		cancel()
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cleanupCancel()
@@ -115,11 +131,45 @@ func newInjectedHostHarness(t *testing.T, parent context.Context) *injectedHostH
 			command := exec.CommandContext(cleanupCtx, "docker", "compose", "--project-name", project, "--file", filepath.Join(projectRoot, "compose.yaml"), "down", "--volumes", "--remove-orphans")
 			_, _ = command.CombinedOutput()
 		}
-		_ = host.close()
+		_ = harness.host.close()
 		_ = dockerClient.Close()
 		_ = store.Close()
 	})
 	return harness
+}
+
+func eventSource(enabled bool, client *docker.Client) reconcile.DockerEventSource {
+	if !enabled {
+		return nil
+	}
+	return client
+}
+
+func (harness *injectedHostHarness) RestartDaemon(t *testing.T) {
+	t.Helper()
+	harness.serviceCancel()
+	if err := harness.host.close(); err != nil {
+		t.Fatal(err)
+	}
+	host := newInjectedHost(t)
+	production, err := reconcile.NewProductionAdapter(reconcile.ProductionOptions{Store: harness.store, Paths: harness.paths, Docker: harness.docker, Host: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &recordingUpRunner{runner: reconcile.NewUpReconciler(production), errors: make(map[string]error)}
+	serviceCtx, serviceCancel := context.WithCancel(harness.ctx)
+	service, err := daemon.NewOperationService(daemon.OperationServiceOptions{
+		Context: serviceCtx, InstallationID: "e2e-installation", Store: harness.store, Reconciler: recorder,
+		DockerEvents: eventSource(harness.events, harness.docker),
+	})
+	if err != nil {
+		serviceCancel()
+		t.Fatal(err)
+	}
+	harness.host = host
+	harness.runner = recorder
+	harness.service = service
+	harness.serviceCancel = serviceCancel
 }
 
 func newInjectedHost(t *testing.T) *injectedHost {
@@ -151,7 +201,7 @@ func (harness *injectedHostHarness) Up(ctx context.Context, root string) (e2eRes
 
 func (harness *injectedHostHarness) UpEnvironment(ctx context.Context, root, environment string) (e2eResult, error) {
 	accepted, err := harness.service.SubmitUp(ctx, daemon.UpRequest{
-		RequestID: "request-" + environment + "-" + filepath.Base(root), ProjectRoot: root, ManifestPath: filepath.Join(root, "codock.yaml"), Environment: environment,
+		RequestID: "request-" + environment + "-" + filepath.Base(root) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36), ProjectRoot: root, ManifestPath: filepath.Join(root, "codock.yaml"), Environment: environment,
 	})
 	if err != nil {
 		return e2eResult{}, err
@@ -203,6 +253,38 @@ func (runner *recordingUpRunner) Up(ctx context.Context, request reconcile.Reque
 		runner.mu.Unlock()
 	}
 	return result, err
+}
+
+func (runner *recordingUpRunner) Down(ctx context.Context, request reconcile.Request, options reconcile.DownOptions) (reconcile.DownResult, error) {
+	result, err := runner.down.Down(ctx, request, options)
+	if err != nil {
+		runner.mu.Lock()
+		runner.errors[request.Environment] = err
+		runner.mu.Unlock()
+	}
+	return result, err
+}
+
+func (harness *injectedHostHarness) Down(ctx context.Context, request daemon.DownRequest) (daemon.OperationResponse, error) {
+	accepted, err := harness.service.SubmitDown(ctx, request)
+	if err != nil {
+		return daemon.OperationResponse{}, err
+	}
+	deadline := time.Now().Add(4 * time.Minute)
+	for time.Now().Before(deadline) {
+		operation, err := harness.service.Operation(ctx, accepted.OperationID)
+		if err != nil {
+			return daemon.OperationResponse{}, err
+		}
+		if operation.Status == domain.OperationStatusSucceeded || operation.Status == domain.OperationStatusFailed {
+			if operation.Status == domain.OperationStatusFailed {
+				return operation, operation.Problem
+			}
+			return operation, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return daemon.OperationResponse{}, errors.New("down operation did not finish")
 }
 
 func (runner *recordingUpRunner) errorFor(environment string) error {
@@ -290,6 +372,28 @@ func (host *injectedHost) ReconcileTCP(ctx context.Context, _ reconcile.Request,
 		host.addresses[endpoint.ID] = listener.Addr().String()
 	}
 	return nil
+}
+
+func (host *injectedHost) WithdrawEnvironment(ctx context.Context, _ reconcile.Request, endpoints []domain.Endpoint) error {
+	host.mu.Lock()
+	for _, endpoint := range endpoints {
+		if endpoint.Kind == domain.EndpointKindTCP {
+			if err := host.tcp.Remove(string(endpoint.ID)); err != nil && !errors.Is(err, tcpproxy.ErrProxyNotFound) {
+				host.mu.Unlock()
+				return err
+			}
+		}
+		delete(host.endpoints, endpoint.ID)
+		delete(host.addresses, endpoint.ID)
+	}
+	routes := make([]httpgateway.Route, 0)
+	for _, endpoint := range host.endpoints {
+		if endpoint.Kind == domain.EndpointKindHTTP {
+			routes = append(routes, httpgateway.Route{Hostname: endpoint.Hostname, Upstream: netip.AddrPortFrom(*endpoint.UpstreamHostIP, uint16(endpoint.UpstreamHostPort))})
+		}
+	}
+	host.mu.Unlock()
+	return host.gateway.Reconcile(ctx, routes)
 }
 
 func (host *injectedHost) Reachability(ctx context.Context, _ reconcile.Request, endpoints []domain.Endpoint) map[domain.ID]error {

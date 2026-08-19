@@ -12,6 +12,7 @@ type Event struct {
 	ResourceType string
 	Action       string
 	ResourceID   string
+	Labels       map[string]string
 	Time         int64
 	TimeNano     int64
 }
@@ -51,7 +52,7 @@ func coalesceEvents(ctx context.Context, messages <-chan dockerevents.Message, s
 				message = latestPendingEvent(message, messages)
 				event := Event{
 					ResourceType: string(message.Type), Action: string(message.Action),
-					ResourceID: message.Actor.ID, Time: message.Time, TimeNano: message.TimeNano,
+					ResourceID: message.Actor.ID, Labels: copyLabels(message.Actor.Attributes), Time: message.Time, TimeNano: message.TimeNano,
 				}
 				select {
 				case events <- event:

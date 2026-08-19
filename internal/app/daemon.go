@@ -40,6 +40,7 @@ type DaemonOptions struct {
 	LogWriter       io.Writer
 	ShutdownTimeout time.Duration
 	UpRunner        daemon.UpRunner
+	DownRunner      daemon.DownRunner
 	HostRuntime     reconcile.HostRuntime
 }
 
@@ -99,8 +100,13 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	if upRunner == nil {
 		upRunner = lazyProductionRunner{store: store, paths: paths, host: hostRuntime}
 	}
+	downRunner := options.DownRunner
+	if downRunner == nil {
+		downRunner, _ = upRunner.(daemon.DownRunner)
+	}
 	operations, err := daemon.NewOperationService(daemon.OperationServiceOptions{
 		Context: ctx, InstallationID: domain.ID(installationID), Store: store, Reconciler: upRunner,
+		DownReconciler: downRunner, GeneratedRoot: paths.GeneratedDir, DockerEvents: daemonDockerEventSource{},
 	})
 	if err != nil {
 		return fmt.Errorf("initialize environment operations: %w", err)
@@ -157,6 +163,69 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	}
 }
 
+type daemonDockerEventSource struct{}
+
+func (daemonDockerEventSource) Subscribe(ctx context.Context, labels map[string]string) (<-chan docker.Event, <-chan error) {
+	events := make(chan docker.Event)
+	errs := make(chan error, 1)
+	client, err := docker.NewClient(ctx)
+	if err != nil {
+		close(events)
+		errs <- err
+		close(errs)
+		return events, errs
+	}
+	sourceEvents, sourceErrors := client.Subscribe(ctx, labels)
+	containers, listErr := client.ListManagedContainers(ctx, labels)
+	go func() {
+		defer close(events)
+		defer close(errs)
+		defer client.Close()
+		if listErr != nil {
+			select {
+			case errs <- listErr:
+			case <-ctx.Done():
+				return
+			}
+			return
+		}
+		for _, container := range containers {
+			select {
+			case events <- docker.Event{ResourceType: "container", Action: "snapshot", ResourceID: container.ID, Labels: container.Labels}:
+			case <-ctx.Done():
+				return
+			}
+		}
+		for sourceEvents != nil || sourceErrors != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case event, ok := <-sourceEvents:
+				if !ok {
+					sourceEvents = nil
+					continue
+				}
+				select {
+				case events <- event:
+				case <-ctx.Done():
+					return
+				}
+			case sourceErr, ok := <-sourceErrors:
+				if !ok {
+					sourceErrors = nil
+					continue
+				}
+				select {
+				case errs <- sourceErr:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return events, errs
+}
+
 type lazyProductionRunner struct {
 	store *state.Store
 	paths platform.Paths
@@ -176,6 +245,21 @@ func (runner lazyProductionRunner) Up(ctx context.Context, request reconcile.Req
 		return reconcile.Result{}, err
 	}
 	return reconcile.NewUpReconciler(adapter).Up(ctx, request)
+}
+
+func (runner lazyProductionRunner) Down(ctx context.Context, request reconcile.Request, options reconcile.DownOptions) (reconcile.DownResult, error) {
+	dockerClient, err := docker.NewClient(ctx)
+	if err != nil {
+		return reconcile.DownResult{}, err
+	}
+	defer dockerClient.Close()
+	adapter, err := reconcile.NewProductionAdapter(reconcile.ProductionOptions{
+		Store: runner.store, Paths: runner.paths, Docker: dockerClient, Host: runner.host,
+	})
+	if err != nil {
+		return reconcile.DownResult{}, err
+	}
+	return reconcile.NewDownReconciler(adapter).Down(ctx, request, options)
 }
 
 func resolveDaemonPaths(paths platform.Paths) (platform.Paths, error) {

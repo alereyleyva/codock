@@ -23,7 +23,19 @@ func migrations() ([]migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read identity claims migration: %w", err)
 	}
-	return []migration{{version: 1, sql: string(initial)}, {version: 2, sql: string(identityClaims)}}, nil
+	recoveryCheckpoints, err := migrationFiles.ReadFile("migrations/0003_recovery_checkpoints.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read recovery checkpoints migration: %w", err)
+	}
+	volumeClaims, err := migrationFiles.ReadFile("migrations/0004_volume_claim_identity.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read volume claim identity migration: %w", err)
+	}
+	terminalForget, err := migrationFiles.ReadFile("migrations/0005_terminal_forget.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read terminal forget migration: %w", err)
+	}
+	return []migration{{version: 1, sql: string(initial)}, {version: 2, sql: string(identityClaims)}, {version: 3, sql: string(recoveryCheckpoints)}, {version: 4, sql: string(volumeClaims)}, {version: 5, sql: string(terminalForget)}}, nil
 }
 
 func (store *Store) migrate(ctx context.Context) error {

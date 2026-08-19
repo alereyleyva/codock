@@ -78,6 +78,10 @@ func (machineClientStub) SubmitUp(context.Context, daemon.UpRequest) (daemon.Ope
 	return daemon.OperationAcceptedResponse{}, errors.New("unexpected up")
 }
 
+func (machineClientStub) SubmitDown(context.Context, daemon.DownRequest) (daemon.OperationAcceptedResponse, error) {
+	return daemon.OperationAcceptedResponse{}, errors.New("unexpected down")
+}
+
 func (machineClientStub) Operation(context.Context, string) (daemon.OperationResponse, error) {
 	return daemon.OperationResponse{}, errors.New("unexpected operation")
 }

@@ -16,6 +16,10 @@ type EnvironmentOperations interface {
 	Operation(context.Context, string) (OperationResponse, error)
 }
 
+type EnvironmentDownOperations interface {
+	SubmitDown(context.Context, DownRequest) (OperationAcceptedResponse, error)
+}
+
 var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func NewEnvironmentHandler(operations EnvironmentOperations) http.Handler {
@@ -42,6 +46,24 @@ func NewEnvironmentHandler(operations EnvironmentOperations) http.Handler {
 		}
 		writeJSON(response, http.StatusAccepted, accepted)
 	})
+	router.HandleFunc("POST /v1/environments/down", func(response http.ResponseWriter, request *http.Request) {
+		downOperations, ok := operations.(EnvironmentDownOperations)
+		if !ok {
+			writeProblem(response, http.StatusServiceUnavailable, unavailableOperationsProblem())
+			return
+		}
+		var down DownRequest
+		if err := DecodeStrict(request.Body, &down); err != nil || validateDownRequest(down) != nil {
+			writeProblem(response, http.StatusBadRequest, invalidDownProblem())
+			return
+		}
+		accepted, err := downOperations.SubmitDown(request.Context(), down)
+		if err != nil {
+			writeOperationError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusAccepted, accepted)
+	})
 	router.HandleFunc("GET /v1/operations/{operation_id}", func(response http.ResponseWriter, request *http.Request) {
 		if operations == nil {
 			writeProblem(response, http.StatusServiceUnavailable, unavailableOperationsProblem())
@@ -60,6 +82,25 @@ func NewEnvironmentHandler(operations EnvironmentOperations) http.Handler {
 		writeJSON(response, http.StatusOK, operation)
 	})
 	return router
+}
+
+func validateDownRequest(request DownRequest) error {
+	if strings.TrimSpace(request.RequestID) == "" || !environmentNamePattern.MatchString(request.Environment) {
+		return errors.New("request ID and environment are required")
+	}
+	if request.ProjectRoot == "" && request.Project == "" {
+		return errors.New("project root or project is required")
+	}
+	if request.ProjectRoot != "" && (!filepath.IsAbs(request.ProjectRoot) || filepath.Clean(request.ProjectRoot) != request.ProjectRoot) {
+		return errors.New("project root must be clean and absolute")
+	}
+	if request.Project != "" && !environmentNamePattern.MatchString(request.Project) {
+		return errors.New("project must use slug syntax")
+	}
+	if request.DeleteVolumes && request.Forget {
+		return errors.New("volumes and forget are mutually exclusive")
+	}
+	return nil
 }
 
 func validateUpRequest(request UpRequest) error {
@@ -100,6 +141,10 @@ func writeOperationError(response http.ResponseWriter, err error) {
 
 func invalidUpProblem() *domain.Problem {
 	return domain.NewProblem(domain.ErrorCodeInvalidArgument, "The environment up request is invalid.", "request_body", "Discover a valid codock.yaml and retry the command.", nil)
+}
+
+func invalidDownProblem() *domain.Problem {
+	return domain.NewProblem(domain.ErrorCodeInvalidArgument, "The environment down request is invalid.", "request_body", "Select one discovered root or tracked project and retry.", nil)
 }
 
 func unavailableOperationsProblem() *domain.Problem {

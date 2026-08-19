@@ -17,11 +17,13 @@ type DaemonClient interface {
 }
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && (args[0] == "up" || args[0] == "ps" || args[0] == "endpoint") {
+	if len(args) > 0 && (args[0] == "up" || args[0] == "down" || args[0] == "ps" || args[0] == "endpoint") {
 		if invalidClientCommand(args) {
 			switch args[0] {
 			case "up":
 				return runUp(ctx, args[1:], stdout, stderr, upDependencies{})
+			case "down":
+				return runDown(ctx, args[1:], stdout, stderr, downDependencies{})
 			case "ps":
 				return runPS(ctx, args[1:], stdout, stderr, nil)
 			case "endpoint":
@@ -43,6 +45,9 @@ func invalidClientCommand(args []string) bool {
 	case "up":
 		_, err := ParseUpCommand(args[1:])
 		return err != nil
+	case "down":
+		_, err := ParseDownCommand(args[1:])
+		return err != nil
 	case "ps":
 		_, err := ParsePSCommand(args[1:])
 		return err != nil
@@ -56,7 +61,7 @@ func invalidClientCommand(args []string) bool {
 
 func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer, client DaemonClient) int {
 	if len(args) == 0 || client == nil {
-		_, _ = io.WriteString(stderr, "Usage: codock <up|ps|endpoint|daemon>\n")
+		_, _ = io.WriteString(stderr, "Usage: codock <up|down|ps|endpoint|daemon>\n")
 		return 2
 	}
 	switch args[0] {
@@ -67,12 +72,21 @@ func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer,
 			requestID:        newRequestID,
 			workingDirectory: func() (string, error) { return os.Getwd() },
 		})
+	case "down":
+		down, ok := client.(downClient)
+		if !ok {
+			return runDown(ctx, args[1:], stdout, stderr, downDependencies{})
+		}
+		return runDown(ctx, args[1:], stdout, stderr, downDependencies{
+			discover: manifest.Discover, client: down, requestID: newRequestID,
+			workingDirectory: func() (string, error) { return os.Getwd() },
+		})
 	case "ps":
 		return runPS(ctx, args[1:], stdout, stderr, client)
 	case "endpoint":
 		return runEndpoint(ctx, args[1:], stdout, stderr, client)
 	default:
-		_, _ = io.WriteString(stderr, "Usage: codock <up|ps|endpoint|daemon>\n")
+		_, _ = io.WriteString(stderr, "Usage: codock <up|down|ps|endpoint|daemon>\n")
 		return 2
 	}
 }

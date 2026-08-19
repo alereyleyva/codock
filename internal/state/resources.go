@@ -86,6 +86,38 @@ func (store *Store) GeneratedArtifact(ctx context.Context, id domain.ID) (domain
 	return artifact, err
 }
 
+func (store *Store) GeneratedArtifactsByEnvironment(ctx context.Context, environmentID domain.ID) ([]domain.GeneratedArtifact, error) {
+	rows, err := store.queryRows(ctx, `SELECT id FROM generated_artifacts WHERE environment_id = ? ORDER BY path, generation`, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []domain.ID
+	for rows.Next() {
+		var id domain.ID
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	artifacts := make([]domain.GeneratedArtifact, 0, len(ids))
+	for _, id := range ids {
+		artifact, err := store.GeneratedArtifact(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		artifacts = append(artifacts, artifact)
+	}
+	return artifacts, nil
+}
+
 func (store *Store) CreateHostChangeReceipt(ctx context.Context, receipt domain.HostChangeReceipt) error {
 	if err := receipt.Validate(); err != nil {
 		return err
@@ -127,4 +159,12 @@ func (store *Store) EnvironmentTombstone(ctx context.Context, id domain.ID) (dom
 	}
 	tombstone.RetainUntil, err = decodeTime(retainUntil)
 	return tombstone, err
+}
+
+func (store *Store) EnvironmentTombstoneByOperation(ctx context.Context, operationID domain.ID) (domain.EnvironmentTombstone, error) {
+	var id domain.ID
+	if err := store.queryRow(ctx, `SELECT id FROM environment_tombstones WHERE forget_operation_id = ?`, operationID).Scan(&id); err != nil {
+		return domain.EnvironmentTombstone{}, err
+	}
+	return store.EnvironmentTombstone(ctx, id)
 }

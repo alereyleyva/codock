@@ -76,6 +76,10 @@ func (operations *contractEnvironmentOperations) SubmitUp(_ context.Context, req
 	return accepted, nil
 }
 
+func (*contractEnvironmentOperations) SubmitDown(context.Context, daemon.DownRequest) (daemon.OperationAcceptedResponse, error) {
+	return daemon.OperationAcceptedResponse{}, nil
+}
+
 func (*contractEnvironmentOperations) Operation(context.Context, string) (daemon.OperationResponse, error) {
 	return daemon.OperationResponse{}, nil
 }

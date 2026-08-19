@@ -37,6 +37,7 @@ type HTTPRouter interface {
 type TCPRouter interface {
 	Add(context.Context, string, net.Listener, string) error
 	SetUpstream(string, string) error
+	Remove(string) error
 }
 
 type ManagedHostOptions struct {
@@ -180,6 +181,41 @@ func (host *ManagedHost) Reachability(ctx context.Context, _ Request, endpoints 
 	return failures
 }
 
+func (host *ManagedHost) WithdrawEnvironment(ctx context.Context, _ Request, endpoints []domain.Endpoint) error {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	for _, endpoint := range endpoints {
+		if _, active := host.activeTCP[endpoint.ID]; active {
+			if err := host.tcp.Remove(string(endpoint.ID)); err != nil && !errors.Is(err, tcpproxy.ErrProxyNotFound) {
+				return err
+			}
+			delete(host.activeTCP, endpoint.ID)
+		}
+		delete(host.endpoints, endpoint.ID)
+	}
+	host.generation++
+	records := make([]hosthelper.HostRecord, 0, len(host.endpoints))
+	routes := make([]httpgateway.Route, 0)
+	for _, endpoint := range host.endpoints {
+		record := hosthelper.HostRecord{Address: endpoint.PublicIP.String(), Hostname: endpoint.Hostname}
+		if endpoint.Kind == domain.EndpointKindTCP {
+			record.ListenerID = "endpoint:" + string(endpoint.ID)
+			record.PublicPort = endpoint.PublicPort
+			record.Transport = hosthelper.TransportTCP
+		} else {
+			if err := validateEndpointBinding(endpoint); err != nil {
+				return err
+			}
+			routes = append(routes, httpgateway.Route{Hostname: endpoint.Hostname, Upstream: netip.AddrPortFrom(*endpoint.UpstreamHostIP, uint16(endpoint.UpstreamHostPort))})
+		}
+		records = append(records, record)
+	}
+	if _, err := host.resolver.Reconcile(ctx, host.generation, records); err != nil {
+		return err
+	}
+	return host.http.Reconcile(ctx, routes)
+}
+
 func (host *ManagedHost) merge(endpoints []domain.Endpoint) {
 	for _, endpoint := range endpoints {
 		host.endpoints[endpoint.ID] = endpoint
@@ -226,6 +262,10 @@ func (host *UnavailableHostRuntime) Reachability(_ context.Context, _ Request, e
 		failures[endpoint.ID] = host.problem
 	}
 	return failures
+}
+
+func (host *UnavailableHostRuntime) WithdrawEnvironment(context.Context, Request, []domain.Endpoint) error {
+	return host.problem
 }
 
 var _ TCPRouter = (*tcpproxy.Manager)(nil)

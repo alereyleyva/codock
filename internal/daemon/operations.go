@@ -16,6 +16,14 @@ func (client *Client) SubmitUp(ctx context.Context, request UpRequest) (Operatio
 	return accepted, nil
 }
 
+func (client *Client) SubmitDown(ctx context.Context, request DownRequest) (OperationAcceptedResponse, error) {
+	var accepted OperationAcceptedResponse
+	if err := client.Do(ctx, http.MethodPost, "/environments/down", request, &accepted); err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	return accepted, nil
+}
+
 func (client *Client) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
 	if strings.TrimSpace(operationID) == "" || strings.Contains(operationID, "/") {
 		return OperationResponse{}, errors.New("operation ID is invalid")

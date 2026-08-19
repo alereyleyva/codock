@@ -106,6 +106,26 @@ func GenerateOverride(model *Model, options OverrideOptions) (GeneratedOverride,
 			return GeneratedOverride{}, errorsInvalidOverride(fmt.Sprintf("managed service %q does not exist", serviceName))
 		}
 	}
+	networks, _ := model.Data["networks"].(map[string]any)
+	if len(networks) > 0 {
+		networkOverrides := mappingNode()
+		appendMap(root, "networks", networkOverrides)
+		for _, name := range sortedKeys(networks) {
+			network, _ := networks[name].(map[string]any)
+			external, _ := network["external"].(bool)
+			if external {
+				continue
+			}
+			override := mappingNode()
+			appendMap(networkOverrides, name, override)
+			appendMap(override, "labels", stringMapNode(map[string]string{
+				LabelEnvironment:  options.EnvironmentID,
+				LabelGeneration:   strconv.FormatInt(options.Generation, 10),
+				LabelInstallation: options.InstallationID,
+				LabelManaged:      "true",
+			}))
+		}
+	}
 
 	if len(options.VolumeTokens) > 0 {
 		volumes, _ := model.Data["volumes"].(map[string]any)

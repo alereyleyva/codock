@@ -516,7 +516,8 @@ func (operation Operation) Validate() error {
 func (operation Operation) validateScope() error {
 	isMutation := operation.Action == OperationActionUp || operation.Action == OperationActionDown || operation.Action == OperationActionDownVolumes || operation.Action == OperationActionForget
 	if isMutation {
-		if operation.EnvironmentID == "" || operation.TargetGeneration == nil || operation.RequestedDesiredState == nil {
+		terminalForget := operation.Action == OperationActionForget && operation.Status == OperationStatusSucceeded
+		if (operation.EnvironmentID == "" && !terminalForget) || operation.TargetGeneration == nil || operation.RequestedDesiredState == nil {
 			return errors.New("environment mutation requires environment_id, target_generation, and requested_desired_state")
 		}
 		if *operation.TargetGeneration <= 0 || !validDesiredState(*operation.RequestedDesiredState) {

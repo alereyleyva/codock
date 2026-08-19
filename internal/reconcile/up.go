@@ -19,6 +19,7 @@ const (
 )
 
 type Request struct {
+	OperationID        domain.ID
 	InstallationID     domain.ID
 	EnvironmentID      domain.ID
 	ProjectID          domain.ID
@@ -75,29 +76,68 @@ func (reconciler *UpReconciler) Up(ctx context.Context, request Request) (Result
 			return Result{}, fmt.Errorf("observe %s before reconciliation: %w", subsystem, err)
 		}
 	}
+	if err := observeOperationCheckpoints(ctx, reconciler.adapter, request); err != nil {
+		return Result{}, fmt.Errorf("record external phase observation: %w", err)
+	}
 
 	plan, err := reconciler.adapter.Prepare(ctx, request)
 	if err != nil {
 		return Result{}, fmt.Errorf("prepare up reconciliation: %w", err)
 	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "pending_state", false); err != nil {
+		return Result{}, fmt.Errorf("begin pending state phase: %w", err)
+	}
 	if err := reconciler.adapter.PersistPending(ctx, request, plan); err != nil {
 		return Result{}, fmt.Errorf("persist pending up state: %w", err)
 	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "pending_state"); err != nil {
+		return Result{}, fmt.Errorf("complete pending state phase: %w", err)
+	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "compose_up", false); err != nil {
+		return Result{}, fmt.Errorf("begin Compose phase: %w", err)
+	}
 	if err := reconciler.adapter.ComposeUp(ctx, request, plan); err != nil {
 		return Result{}, fmt.Errorf("reconcile Compose: %w", err)
+	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "compose_up"); err != nil {
+		return Result{}, fmt.Errorf("complete Compose phase: %w", err)
+	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "docker_observation", false); err != nil {
+		return Result{}, fmt.Errorf("begin Docker observation phase: %w", err)
 	}
 	applied, err := reconciler.adapter.ObserveApplied(ctx, request, plan)
 	if err != nil {
 		return Result{}, fmt.Errorf("observe applied Docker state: %w", err)
 	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "docker_observation"); err != nil {
+		return Result{}, fmt.Errorf("complete Docker observation phase: %w", err)
+	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "resolver", false); err != nil {
+		return Result{}, fmt.Errorf("begin resolver phase: %w", err)
+	}
 	if err := reconciler.adapter.ReconcileResolver(ctx, request, applied); err != nil {
 		return Result{}, fmt.Errorf("reconcile resolver: %w", err)
+	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "resolver"); err != nil {
+		return Result{}, fmt.Errorf("complete resolver phase: %w", err)
+	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "http_routes", false); err != nil {
+		return Result{}, fmt.Errorf("begin HTTP route phase: %w", err)
 	}
 	if err := reconciler.adapter.ReconcileHTTP(ctx, request, applied); err != nil {
 		return Result{}, fmt.Errorf("reconcile HTTP routes: %w", err)
 	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "http_routes"); err != nil {
+		return Result{}, fmt.Errorf("complete HTTP route phase: %w", err)
+	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "tcp_listeners", false); err != nil {
+		return Result{}, fmt.Errorf("begin TCP listener phase: %w", err)
+	}
 	if err := reconciler.adapter.ReconcileTCP(ctx, request, applied); err != nil {
 		return Result{}, fmt.Errorf("reconcile TCP listeners: %w", err)
+	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "tcp_listeners"); err != nil {
+		return Result{}, fmt.Errorf("complete TCP listener phase: %w", err)
 	}
 
 	endpointErrors := reconciler.adapter.Reachability(ctx, request, applied)
@@ -128,8 +168,14 @@ func (reconciler *UpReconciler) Up(ctx context.Context, request Request) (Result
 	default:
 		result.Status = domain.EnvironmentStatusFailed
 	}
+	if err := beginExternalPhase(ctx, reconciler.adapter, request, "final_state", false); err != nil {
+		return Result{}, fmt.Errorf("begin final state phase: %w", err)
+	}
 	if err := reconciler.adapter.PersistFinal(ctx, request, result); err != nil {
 		return Result{}, fmt.Errorf("persist final up state: %w", err)
+	}
+	if err := completeExternalPhase(ctx, reconciler.adapter, request, "final_state"); err != nil {
+		return Result{}, fmt.Errorf("complete final state phase: %w", err)
 	}
 	return result, nil
 }

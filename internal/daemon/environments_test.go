@@ -74,9 +74,31 @@ func TestEnvironmentHandlerRejectsUnknownFieldsAndRequestIDConflicts(t *testing.
 	}
 }
 
+func TestEnvironmentHandlerSubmitsDownWithExplicitSafeSelection(t *testing.T) {
+	operations := &environmentOperationsStub{}
+	handler := NewEnvironmentHandler(operations)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/environments/down", strings.NewReader(`{"request_id":"request-down","project":"project","environment":"main","delete_volumes":false,"forget":true}`)))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d: %s", response.Code, response.Body.String())
+	}
+	if operations.down.Project != "project" || operations.down.ProjectRoot != "" || !operations.down.Forget {
+		t.Fatalf("down request = %#v", operations.down)
+	}
+}
+
 type environmentOperationsStub struct {
 	created int
 	problem *domain.Problem
+	down    DownRequest
+}
+
+func (operations *environmentOperationsStub) SubmitDown(_ context.Context, request DownRequest) (OperationAcceptedResponse, error) {
+	operations.down = request
+	if operations.problem != nil {
+		return OperationAcceptedResponse{}, operations.problem
+	}
+	return OperationAcceptedResponse{OperationID: "operation-down", Status: domain.OperationStatusQueued, Project: "project", Environment: "main", TargetGeneration: 2}, nil
 }
 
 func (operations *environmentOperationsStub) SubmitUp(context.Context, UpRequest) (OperationAcceptedResponse, error) {

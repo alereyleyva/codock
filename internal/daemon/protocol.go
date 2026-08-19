@@ -79,8 +79,13 @@ type OperationResponse struct {
 }
 
 type OperationResult struct {
-	EnvironmentStatus domain.EnvironmentStatus `json:"environment_status"`
-	Endpoints         []EndpointResponse       `json:"endpoints"`
+	EnvironmentStatus   domain.EnvironmentStatus `json:"environment_status"`
+	Endpoints           []EndpointResponse       `json:"endpoints"`
+	PreservedVolumes    []string                 `json:"preserved_volumes"`
+	DeletedVolumes      []string                 `json:"deleted_volumes"`
+	RemovedResources    []string                 `json:"removed_resources"`
+	AllocationsRetained bool                     `json:"allocations_retained"`
+	Forgotten           bool                     `json:"forgotten"`
 }
 
 type EndpointResponse struct {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
@@ -23,14 +24,22 @@ type UpRunner interface {
 	Up(context.Context, reconcile.Request) (reconcile.Result, error)
 }
 
+type DownRunner interface {
+	Down(context.Context, reconcile.Request, reconcile.DownOptions) (reconcile.DownResult, error)
+}
+
 type OperationServiceOptions struct {
 	Context        context.Context
 	InstallationID domain.ID
 	Store          *state.Store
 	Reconciler     UpRunner
+	DownReconciler DownRunner
+	GeneratedRoot  string
 	NewID          func() domain.ID
 	Now            func() time.Time
 	MaxConcurrency int
+	RetryPolicy    reconcile.RetryPolicy
+	DockerEvents   reconcile.DockerEventSource
 }
 
 type OperationService struct {
@@ -38,9 +47,14 @@ type OperationService struct {
 	installationID domain.ID
 	store          *state.Store
 	reconciler     UpRunner
+	downReconciler DownRunner
+	generatedRoot  string
 	newID          func() domain.ID
 	now            func() time.Time
 	workers        *reconcile.Workers
+	retryPolicy    reconcile.RetryPolicy
+	resultMu       sync.Mutex
+	downResults    map[domain.ID]reconcile.DownResult
 }
 
 func NewOperationService(options OperationServiceOptions) (*OperationService, error) {
@@ -58,7 +72,11 @@ func NewOperationService(options OperationServiceOptions) (*OperationService, er
 	}
 	service := &OperationService{
 		ctx: options.Context, installationID: options.InstallationID, store: options.Store,
-		reconciler: options.Reconciler, newID: options.NewID, now: options.Now,
+		reconciler: options.Reconciler, downReconciler: options.DownReconciler, generatedRoot: options.GeneratedRoot,
+		newID: options.NewID, now: options.Now, retryPolicy: options.RetryPolicy, downResults: make(map[domain.ID]reconcile.DownResult),
+	}
+	if service.downReconciler == nil {
+		service.downReconciler, _ = options.Reconciler.(DownRunner)
 	}
 	maximum := options.MaxConcurrency
 	if maximum <= 0 {
@@ -69,8 +87,21 @@ func NewOperationService(options OperationServiceOptions) (*OperationService, er
 		return nil, err
 	}
 	service.workers = workers
+	if err := reconcile.RestoreAtStartup(service.ctx, service.store, service.queueRecovery, workers.Wake); err != nil {
+		return nil, err
+	}
 	if err := reconcile.Resume(service.ctx, workers, service.store); err != nil {
 		return nil, err
+	}
+	if options.DockerEvents != nil {
+		go func() {
+			_ = reconcile.ObserveDockerEvents(service.ctx, options.DockerEvents, service.installationID, time.Second, func(environmentID domain.ID) {
+				created, err := service.queueRecovery(service.ctx, environmentID)
+				if err == nil && created {
+					service.workers.Wake(environmentID)
+				}
+			})
+		}()
 	}
 	return service, nil
 }
@@ -115,6 +146,43 @@ func (service *OperationService) SubmitUp(ctx context.Context, request UpRequest
 	}, nil
 }
 
+func (service *OperationService) SubmitDown(ctx context.Context, request DownRequest) (OperationAcceptedResponse, error) {
+	accepted, err := service.store.SubmitDown(ctx, state.DownSubmission{
+		OperationID: service.newID(), RequestID: domain.ID(request.RequestID), ProjectRoot: request.ProjectRoot,
+		Project: request.Project, Environment: request.Environment, DeleteVolumes: request.DeleteVolumes,
+		Forget: request.Forget, CreatedAt: service.now().UTC(),
+	})
+	if errors.Is(err, state.ErrRequestIDConflict) {
+		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeRequestIDConflict, "The request ID was already used for another operation.", request.RequestID, "Use a new request ID and retry the command.", nil)
+	}
+	if errors.Is(err, state.ErrEnvironmentNotTracked) {
+		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeNotFound, "The selected environment is not tracked.", request.Project+"/"+request.Environment, "Discover its root or provide one unique --project value.", nil)
+	}
+	if errors.Is(err, state.ErrEnvironmentSelectionUnsafe) {
+		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeConflict, "The environment selection is ambiguous.", request.Project+"/"+request.Environment, "Run codock ps and select one exact project and environment.", nil)
+	}
+	if err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	project := accepted.Project.Slug
+	environment := accepted.Environment.Name
+	if accepted.Tombstone != nil {
+		project = accepted.Tombstone.ProjectSlug
+		environment = accepted.Tombstone.EnvironmentName
+	}
+	if accepted.Operation.EnvironmentID != "" {
+		service.workers.Wake(accepted.Operation.EnvironmentID)
+	}
+	target := int64(0)
+	if accepted.Operation.TargetGeneration != nil {
+		target = *accepted.Operation.TargetGeneration
+	}
+	return OperationAcceptedResponse{
+		OperationID: string(accepted.Operation.ID), Status: accepted.Operation.Status, Project: project,
+		Environment: environment, TargetGeneration: target,
+	}, nil
+}
+
 func (service *OperationService) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
 	operation, err := service.store.Operation(ctx, domain.ID(operationID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -122,6 +190,17 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 	}
 	if err != nil {
 		return OperationResponse{}, err
+	}
+	if operation.EnvironmentID == "" && operation.Action == domain.OperationActionForget {
+		tombstone, err := service.store.EnvironmentTombstoneByOperation(ctx, operation.ID)
+		if err != nil {
+			return OperationResponse{}, err
+		}
+		return OperationResponse{
+			ID: string(operation.ID), Action: operation.Action, Status: operation.Status, Phase: operation.Phase,
+			Project: tombstone.ProjectSlug, Environment: tombstone.EnvironmentName, ComposeProjectName: tombstone.ComposeProjectName,
+			Result: &OperationResult{EnvironmentStatus: domain.EnvironmentStatusStopped, Endpoints: []EndpointResponse{}, PreservedVolumes: []string{}, DeletedVolumes: []string{}, RemovedResources: []string{}, Forgotten: true},
+		}, nil
 	}
 	environment, err := service.store.Environment(ctx, operation.EnvironmentID)
 	if err != nil {
@@ -145,7 +224,30 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 	if err != nil {
 		return OperationResponse{}, err
 	}
-	response.Result = &OperationResult{EnvironmentStatus: environment.Status, Endpoints: mapEndpointResponses(endpoints)}
+	response.Result = &OperationResult{EnvironmentStatus: environment.Status, Endpoints: mapEndpointResponses(endpoints), PreservedVolumes: []string{}, DeletedVolumes: []string{}, RemovedResources: []string{}}
+	if operation.Action == domain.OperationActionDown || operation.Action == domain.OperationActionDownVolumes || operation.Action == domain.OperationActionForget {
+		plan, planErr := service.store.PlanVolumeDown(ctx, environment.ID, false)
+		if planErr != nil {
+			return OperationResponse{}, planErr
+		}
+		for _, claim := range plan.Preserved {
+			name := claim.DockerVolumeID
+			if name == "" {
+				name = claim.ComposeKey
+			}
+			response.Result.PreservedVolumes = append(response.Result.PreservedVolumes, name)
+		}
+		response.Result.AllocationsRetained = operation.Action != domain.OperationActionForget
+		service.resultMu.Lock()
+		result, exists := service.downResults[operation.ID]
+		service.resultMu.Unlock()
+		if exists {
+			response.Result.PreservedVolumes = append([]string(nil), result.PreservedVolumes...)
+			response.Result.DeletedVolumes = append([]string(nil), result.DeletedVolumes...)
+			response.Result.RemovedResources = append([]string(nil), result.RemovedResources...)
+			response.Result.AllocationsRetained = result.AllocationsRetained
+		}
+	}
 	if operation.Status == domain.OperationStatusFailed {
 		response.Problem = domain.NewProblem(operation.LastErrorCode, operation.LastErrorMessage, environment.ProjectSlug+"/"+environment.Name, "Fix the reported blocker and run codock up again.", nil)
 		if response.Problem.Code == "" {
@@ -166,25 +268,144 @@ func (service *OperationService) processNext(ctx context.Context, environmentID 
 	if err != nil {
 		return false, err
 	}
-	operation, environment, project, err := service.store.StartOrResumeUpOperation(ctx, queued.ID, service.now().UTC())
+	now := service.now().UTC()
+	if queued.NextAttemptAt != nil && now.Before(*queued.NextAttemptAt) {
+		service.wakeAt(environmentID, *queued.NextAttemptAt)
+		return false, nil
+	}
+	if queued.Action == domain.OperationActionDown || queued.Action == domain.OperationActionDownVolumes || queued.Action == domain.OperationActionForget {
+		return service.processDown(ctx, queued, now)
+	}
+	var operation domain.Operation
+	var environment domain.Environment
+	var project domain.Project
+	switch queued.Action {
+	case domain.OperationActionUp:
+		operation, environment, project, err = service.store.StartOrResumeUpOperation(ctx, queued.ID, now)
+	case domain.OperationActionReconcile:
+		operation, environment, project, err = service.store.StartOrResumeRecoveryOperation(ctx, queued.ID, now)
+	default:
+		return false, state.ErrOperationNotNext
+	}
 	if err != nil {
 		return false, err
 	}
-	request, err := reconcile.EnvironmentRequest(service.installationID, environment.ID, project, environment, *operation.TargetGeneration)
+	generation := environment.DesiredGeneration
+	if operation.TargetGeneration != nil {
+		generation = *operation.TargetGeneration
+	}
+	request, err := reconcile.EnvironmentRequest(service.installationID, environment.ID, project, environment, generation)
 	if err != nil {
 		return false, err
 	}
+	request.OperationID = operation.ID
 	result, reconcileErr := service.reconciler.Up(ctx, request)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
 	finishedAt := service.now().UTC()
 	if reconcileErr != nil {
-		err = service.store.FinishUpOperation(ctx, operation.ID, domain.EnvironmentStatusFailed, domain.ErrorCodeCapabilityUnavailable, "The environment reconciliation failed.", finishedAt)
-		return true, err
+		return service.handleReconcileFailure(ctx, operation, environment.ID, reconcileErr, finishedAt)
 	}
-	err = service.store.FinishUpOperation(ctx, operation.ID, result.Status, "", "", finishedAt)
+	if operation.Action == domain.OperationActionReconcile {
+		err = service.store.FinishRecoveryOperation(ctx, operation.ID, result.Status, finishedAt)
+	} else {
+		err = service.store.FinishUpOperation(ctx, operation.ID, result.Status, "", "", finishedAt)
+	}
 	return true, err
+}
+
+func (service *OperationService) processDown(ctx context.Context, queued domain.Operation, startedAt time.Time) (bool, error) {
+	operation, environment, project, err := service.store.StartOrResumeDownOperation(ctx, queued.ID, startedAt)
+	if err != nil {
+		return false, err
+	}
+	if service.downReconciler == nil {
+		finishedAt := service.now().UTC()
+		return true, service.store.FinishDownOperationFailed(ctx, operation.ID, domain.ErrorCodeCapabilityUnavailable, "Down reconciliation is unavailable.", finishedAt)
+	}
+	request, err := reconcile.EnvironmentRequest(service.installationID, environment.ID, project, environment, *operation.TargetGeneration)
+	if err != nil {
+		return false, err
+	}
+	request.OperationID = operation.ID
+	result, reconcileErr := service.downReconciler.Down(ctx, request, reconcile.DownOptions{
+		SourceAvailable: availableProjectSource(project), Forget: operation.Action == domain.OperationActionForget,
+		DeleteVolumes: operation.Action == domain.OperationActionDownVolumes,
+	})
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	finishedAt := service.now().UTC()
+	if reconcileErr != nil {
+		return true, service.store.FinishDownOperationFailed(ctx, operation.ID, domain.ErrorCodeOwnershipConflict, "The environment was only partially removed.", finishedAt)
+	}
+	service.resultMu.Lock()
+	service.downResults[operation.ID] = result
+	service.resultMu.Unlock()
+	if operation.Action != domain.OperationActionForget {
+		return true, service.store.FinishDownOperation(ctx, operation.ID, finishedAt)
+	}
+	artifacts, err := service.store.GeneratedArtifactsByEnvironment(ctx, environment.ID)
+	if err != nil {
+		return true, service.store.FinishDownOperationFailed(ctx, operation.ID, domain.ErrorCodeInternal, "Generated artifact state could not be verified.", finishedAt)
+	}
+	if err := reconcile.CleanupGeneratedArtifacts(service.generatedRoot, artifacts); err != nil {
+		return true, service.store.FinishDownOperationFailed(ctx, operation.ID, domain.ErrorCodeOwnershipConflict, "Generated artifact ownership is ambiguous.", finishedAt)
+	}
+	_, err = service.store.FinishForgetOperation(ctx, state.ForgetCompletion{
+		OperationID: operation.ID, TombstoneID: service.newID(), OwnershipDigest: result.OwnershipDigest,
+		FinishedAt: finishedAt, RetainUntil: finishedAt.Add(state.TombstoneRetention),
+	})
+	return true, err
+}
+
+func availableProjectSource(project domain.Project) bool {
+	root, err := os.Lstat(project.RootPath)
+	if err != nil || !root.IsDir() {
+		return false
+	}
+	manifestFile, err := os.Lstat(project.ManifestPath)
+	return err == nil && manifestFile.Mode().IsRegular()
+}
+
+func (service *OperationService) handleReconcileFailure(ctx context.Context, operation domain.Operation, environmentID domain.ID, failure error, now time.Time) (bool, error) {
+	startedAt := now
+	if operation.StartedAt != nil {
+		startedAt = *operation.StartedAt
+	}
+	decision := service.retryPolicy.Decide(startedAt, now, operation.AttemptCount, failure)
+	if decision.Retry {
+		next := now.Add(decision.Delay)
+		if err := service.store.ScheduleOperationRetry(ctx, operation.ID, string(decision.Code), decision.Message, next); err != nil {
+			return false, err
+		}
+		service.wakeAt(environmentID, next)
+		return false, nil
+	}
+	message := "The environment did not recover within 30 seconds."
+	if decision.Blocked && decision.Message != "" {
+		message = decision.Message
+		return true, service.store.BlockRecoveryOperation(ctx, operation.ID, decision.Code, message, now)
+	}
+	if operation.Action == domain.OperationActionReconcile {
+		return true, service.store.FailRecoveryOperation(ctx, operation.ID, decision.Code, message, now)
+	}
+	return true, service.store.FinishUpOperation(ctx, operation.ID, domain.EnvironmentStatusFailed, decision.Code, message, now)
+}
+
+func (service *OperationService) queueRecovery(ctx context.Context, environmentID domain.ID) (bool, error) {
+	return service.store.QueueRecovery(ctx, state.RecoverySubmission{
+		OperationID: service.newID(), RequestID: service.newID(), EnvironmentID: environmentID, CreatedAt: service.now().UTC(),
+	})
+}
+
+func (service *OperationService) wakeAt(environmentID domain.ID, next time.Time) {
+	delay := time.Until(next)
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() { service.workers.Wake(environmentID) })
 }
 
 func loadSubmittedProject(request UpRequest) (manifest.Discovery, manifest.Manifest, []byte, error) {

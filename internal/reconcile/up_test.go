@@ -54,10 +54,44 @@ func TestUpMapsPartialReachabilityWithoutClaimingSuccess(t *testing.T) {
 	}
 }
 
+func TestUpPersistsEveryExternalPhaseCheckpoint(t *testing.T) {
+	adapter := &checkpointRecordingAdapter{recordingAdapter: recordingAdapter{reachable: map[domain.ID]error{}}}
+	request := Request{OperationID: "operation", InstallationID: "installation", EnvironmentID: "environment", Generation: 1}
+	if _, err := NewUpReconciler(adapter).Up(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pending_state", "compose_up", "docker_observation", "resolver", "http_routes", "tcp_listeners", "final_state"}
+	if !reflect.DeepEqual(adapter.observedOperations, []domain.ID{"operation"}) || !reflect.DeepEqual(adapter.begun, want) || !reflect.DeepEqual(adapter.completed, want) {
+		t.Fatalf("observed = %v, begun = %v, completed = %v", adapter.observedOperations, adapter.begun, adapter.completed)
+	}
+}
+
 type recordingAdapter struct {
 	calls          []string
 	observeErrorAt string
 	reachable      map[domain.ID]error
+}
+
+type checkpointRecordingAdapter struct {
+	recordingAdapter
+	observedOperations []domain.ID
+	begun              []string
+	completed          []string
+}
+
+func (adapter *checkpointRecordingAdapter) ObserveOperationCheckpoints(_ context.Context, request Request) error {
+	adapter.observedOperations = append(adapter.observedOperations, request.OperationID)
+	return nil
+}
+
+func (adapter *checkpointRecordingAdapter) BeginExternalPhase(_ context.Context, _ Request, phase string, _ bool) error {
+	adapter.begun = append(adapter.begun, phase)
+	return nil
+}
+
+func (adapter *checkpointRecordingAdapter) CompleteExternalPhase(_ context.Context, _ Request, phase string) error {
+	adapter.completed = append(adapter.completed, phase)
+	return nil
 }
 
 func (adapter *recordingAdapter) Observe(_ context.Context, subsystem Subsystem, _ Request) error {

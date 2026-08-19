@@ -177,6 +177,125 @@ The complete race suite passed on the clean rerun.
 The standard-client test proves the query, rendering, and client flow against real services and native client binaries.
 It does not replace the open helper-backed alias, privileged listener, Docker Desktop, Linux, or physical-LAN release evidence.
 
+## 2026-08-19 US4 Volume Safety Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T093 state coverage | PASS | State tests cover normal down retention, explicit deletion eligibility, random token persistence, ambiguous claims, external volumes, bind mounts, and refusal to promote non-owned data. |
+| T098 repeated volume safety | PASS ON CURRENT HOST | OrbStack completed 20 of 20 normal trials in 4.604 seconds and 20 of 20 race-enabled trials in 8.225 seconds. Each trial deleted one exactly owned volume and preserved token-mismatched, external, bind-mounted, and other-environment data. |
+| T101 claim lifecycle | PASS | Named-volume claims and random tokens commit before override generation. Existing and post-up Docker volumes are classified from current labels, and only observed owned claims become deletion candidates. |
+| T103 verified deletion | PASS | Deletion re-inspects current Docker labels and requires the durable token plus matching Compose project, Compose volume, installation, and environment labels. Removal is non-forced. Label mismatches are persisted as ambiguous and preserved. |
+
+Commands and outcomes:
+
+```text
+go test ./internal/state ./internal/reconcile -count=1                 PASS
+go test -race ./internal/state ./internal/reconcile ./internal/docker \
+  -count=1                                                            PASS
+go test -tags=e2e ./test/e2e \
+  -run '^TestOwnedVolumeDeletionSafetyTwentyTrials$' -count=1         PASS, 20/20, 4.604s
+go test -race -tags=e2e ./test/e2e \
+  -run '^TestOwnedVolumeDeletionSafetyTwentyTrials$' -count=1         PASS, 20/20, 8.225s
+go test -tags=e2e ./test/e2e -count=1                                FAIL: open recovery scenarios
+go test ./... -count=1                                               FAIL: open down contract stubs
+go test -race ./... -count=1                                         FAIL: open down contract stubs
+```
+
+This section records current-host volume safety only.
+At this point in the run, recovery and interruption evidence for T112 was still pending.
+The full E2E command was also run.
+It failed in the still-open recovery slice when Compose lost a container during recreation and when daemon-restart reconciliation returned a Compose lifecycle error.
+The full default and race commands reached all package tests but could not build the still-open contract slice because its query stubs do not yet implement `SubmitDown`.
+These failures do not affect the passing targeted volume-safety and race runs above.
+
+## 2026-08-19 US4 Recovery and Interruption Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T095 service recreation | PASS, 20/20 | OrbStack recreated a labeled Redis container 20 times. Docker events retained the environment label, inspection found the replacement container and ephemeral loopback port, and the same proxy listener returned `PONG` after each upstream rebind. The run took 35.976 seconds. |
+| T096 restart recovery | PARTIAL | One container restart recovered in 17.228 seconds and one daemon restart rebuilt the host runtime and recovered in 13.39 seconds. Stable public endpoint records were unchanged. Docker restart was not run because `CODOCK_E2E_DOCKER_RESTART_COMMAND` was not set on a disposable host. |
+| T097 interruption coverage | PASS, 20/20 | Twenty runs reopened SQLite after each of 14 up/down external phases. All 280 crash windows refused replay before observation. Destructive retries also refused to run without a fresh ownership check. The run took 3.394 seconds. |
+| T104 event handling | PASS | Events are coalesced per environment. Replacement-ready events shorten the removal grace period, while stop and destroy events wait long enough to avoid racing Compose recreation. The event stream reconnects after Docker errors. |
+| T105 startup restoration | PASS WITH INJECTED HOST ADAPTER | Startup queues one durable recovery operation for every retained `desired_state=up` environment. The daemon-restart test discarded the old gateway and TCP manager, then restored routes, resolver handoff, listeners, endpoint status, and reachability from Docker observation. The helper-backed alias and privileged listener paths remain gated. |
+| T106 retries and blockers | PASS | Retry tests cover exponential bounded delays, persisted `next_attempt_at`, attempt limits, the 30-second recovery window, and terminal handling only for independently verified blockers. Blocked endpoints retain the typed reason in SQLite. |
+| T107 external checkpoints | PASS | SQLite records applying, observed, and applied states with attempt counts, ownership verification, evidence digests, and timestamps. Up and down record every external phase. A restarted operation must observe current state before replay. |
+| T112 current-host trials | PASS WITH OPEN PLATFORM GATES | Recovery recreation passed 20/20 in 35.976 seconds, interruption passed 20/20 in 3.394 seconds, and the 20-case volume-safety run passed in 4.516 seconds. Docker Desktop, Linux, helper-managed aliases, privileged listeners, and Docker daemon restart were not available. |
+
+Commands and outcomes:
+
+```text
+go test ./... -count=1                                               PASS
+go test -race ./internal/state ./internal/reconcile \
+  ./internal/daemon ./internal/docker -count=1                       PASS
+go test -tags=integration ./test/integration \
+  -run '^TestManagedServiceRecreationEventRediscoversAndRebindsUpstream$' \
+  -count=20                                                          PASS, 20/20, 35.976s
+go test -tags=e2e ./test/e2e \
+  -run '^TestCrashAfterEveryExternalPhaseObservesBeforeRetry$' \
+  -count=20                                                          PASS, 20/20, 3.394s
+go test -tags=e2e ./test/e2e \
+  -run '^TestOwnedVolumeDeletionSafetyTwentyTrials$' -count=1        PASS, 20/20, 4.516s
+go test -tags=e2e ./test/e2e \
+  -run '^TestContainerRestartRebindsStableEndpointsWithinThirtySeconds$' \
+  -count=1                                                           PASS, 17.228s
+go test -tags=e2e ./test/e2e \
+  -run '^TestDaemonRestartRestoresRoutesListenersAndStatusesWithinThirtySeconds$' \
+  -count=1                                                           PASS, 13.39s
+go vet ./...                                                         PASS
+go build ./cmd/codock ./cmd/codock-host-helper                       PASS
+```
+
+The first combined 20-count restart command hit Go's default 10-minute timeout.
+A rerun with a 20-minute test timeout exceeded the shell's 21m40s limit.
+The split container-restart run then found OrbStack unresponsive during Docker Engine inspection, and `docker info` continued to time out afterward.
+These are failed stress attempts, not recovery passes.
+OrbStack was not restarted because this host does not provide the explicit disposable-host restart gate.
+
+## 2026-08-19 US4 Down And Forget Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T094 source and source-less cleanup | PASS ON ORBSTACK | The integration test removed an exactly labeled container and network, preserved its named volume, and refused the whole cleanup before mutation when another Compose resource had incomplete ownership labels. |
+| T099 moved project and forget | PASS WITH INJECTED HOST ADAPTER | A project root was deleted after startup. Source-less `--volumes` failed without changing data, `--project --forget` removed owned runtime resources and generated artifacts, a repeated forget returned the same tombstone operation, and the moved root read the original PostgreSQL value. |
+| T100 shutdown isolation | PASS WITH INJECTED HOST ADAPTER | Taking `payments/main` down left `payments/feature-auth` and its endpoints reachable. Main retained its allocation, returned to the same stable endpoint, and read its original PostgreSQL data after the next up. |
+| T102 and T108-T111 down path | PASS | Unit and contract tests cover ownership-first ordering, endpoint withdrawal, retained allocations, preserved-volume results, exact source-less labels, bounded tombstones, daemon selection, CLI flags, JSON and human output, and exit codes 0, 1, 2, and 3. |
+
+Commands and outcomes:
+
+```text
+go test ./... -count=1                                               PASS
+go test -race ./... -count=1                                         PASS
+go test -race -tags=integration ./test/integration \
+  -skip '^TestLoopbackBindPlatformBehavior$' -count=1                 PASS, 28.715s
+go test -tags=integration ./test/integration \
+  -run '^TestSourceLessCleanupRequiresExactLabelsAndPreservesVolumes$' \
+  -count=1                                                            PASS, 1.050s
+go test -tags=e2e ./test/e2e \
+  -run '^TestDownIsIsolatedAndRetainsEndpointAllocationAndData$' \
+  -count=1                                                            PASS, 40.220s
+go test -tags=e2e ./test/e2e \
+  -run '^TestMovedProjectSourceLessForgetPreservesDataAndIsIdempotent$' \
+  -count=1                                                            PASS, 15.767s
+go test -tags=e2e ./test/e2e -count=1                                 TIMED OUT after 15m
+go test -race -tags=e2e ./test/e2e \
+  -run '^Test(DownIsIsolatedAndRetainsEndpointAllocationAndData|MovedProjectSourceLessForgetPreservesDataAndIsIdempotent)$' \
+  -count=1                                                            TIMED OUT after 10m
+go test -tags=integration ./test/integration \
+  -run '^Test(ComposeDownPreservesNamedVolumeByDefault|SourceLessCleanupRequiresExactLabelsAndPreservesVolumes)$' \
+  -count=1                                                            BLOCKED: Docker prerequisite timed out
+go vet ./...                                                          PASS
+go build ./cmd/codock ./cmd/codock-host-helper                       PASS
+```
+
+The two aggregate E2E attempts overlapped a separate 20-trial recovery run in the same worktree.
+That run continuously recreated the same Docker project and left Docker inspection blocked during both attempts.
+The targeted down and forget journeys passed before that workload started; the aggregate timeout is recorded rather than treated as a product pass.
+After the recovery run ended, OrbStack remained unresponsive and both targeted integration tests timed out in the Docker prerequisite.
+Docker was not restarted because that would disrupt unrelated local workloads.
+
+This evidence is limited to macOS arm64, OrbStack, and the injected host adapter.
+The helper-backed macOS path and the release-host matrix remain open.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
@@ -212,7 +331,7 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 - Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses.
 - Validate the implemented Caddy gateway through the helper-provided `127.0.0.1:80` listener rather than an unprivileged injected port.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
-- Run the repeated recovery counts and full release matrix from `quickstart.md`.
+- Repeat the recovery counts on the missing release hosts and run the gated Docker daemon restart scenario from `quickstart.md`.
 
 ## Commands Used
 
