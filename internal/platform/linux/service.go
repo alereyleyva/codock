@@ -101,8 +101,11 @@ func (service *Service) Install(ctx context.Context) (ServiceMode, error) {
 	if output, err := service.commands.Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return "", serviceCommandError("reload systemd user manager", output, err)
 	}
-	if output, err := service.commands.Run(ctx, "systemctl", "--user", "enable", "--now", serviceFile); err != nil {
+	if output, err := service.commands.Run(ctx, "systemctl", "--user", "enable", serviceFile); err != nil {
 		return "", serviceCommandError("enable systemd user service", output, err)
+	}
+	if output, err := service.commands.Run(ctx, "systemctl", "--user", "restart", serviceFile); err != nil {
+		return "", serviceCommandError("restart systemd user service", output, err)
 	}
 	return SystemdUserMode, nil
 }

@@ -59,7 +59,8 @@ WantedBy=default.target
 	wantCommands := []commandCall{
 		{name: "systemctl", arguments: []string{"--user", "show-environment"}},
 		{name: "systemctl", arguments: []string{"--user", "daemon-reload"}},
-		{name: "systemctl", arguments: []string{"--user", "enable", "--now", "codock.service"}},
+		{name: "systemctl", arguments: []string{"--user", "enable", "codock.service"}},
+		{name: "systemctl", arguments: []string{"--user", "restart", "codock.service"}},
 	}
 	if !slices.EqualFunc(commands.calls, wantCommands, equalCommandCall) {
 		t.Fatalf("commands = %#v, want %#v", commands.calls, wantCommands)
