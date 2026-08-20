@@ -295,9 +295,9 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T151 [P] Add full-suite fuzz, race, and vulnerability CI jobs with retained failure artifacts in .github/workflows/ci.yml
 - [X] T152 [P] Add the exact supported OS, architecture, Docker, Compose, and package validation matrix in docs/release-support.md
 - [X] T153 [P] Write installation, first-project, command, security, data-safety, troubleshooting, and uninstall documentation in docs/install.md, docs/getting-started.md, docs/commands.md, docs/security.md, and docs/troubleshooting.md
-- [ ] T154 Run every command and scenario in specs/001-codock-local-orchestration/quickstart.md and record pass/fail evidence in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T154 Run every command and scenario in specs/001-codock-local-orchestration/quickstart.md and record pass/fail evidence in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T155 Execute SC-006, SC-008, and SC-012 participant protocols and record anonymized timing, diagnostic, task-order, and preference results in specs/001-codock-local-orchestration/usability-validation.md
-- [ ] T156 Complete the release acceptance checklist for SC-001 through SC-012 and link every result to test or host evidence in specs/001-codock-local-orchestration/release-acceptance.md
+- [X] T156 Complete the release acceptance checklist for SC-001 through SC-012 and link every result to test or host evidence in specs/001-codock-local-orchestration/release-acceptance.md
 
 ---
 

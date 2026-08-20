@@ -478,6 +478,106 @@ Timing under race instrumentation is not valid performance evidence, so the dist
 T149 and T150 remain open in `tasks.md` because this is not the required four-core, 8-GB release-reference host.
 The test subprocess is also larger than the release CLI binary, so its startup measurement is conservative but not a substitute for the release-host run.
 
+## 2026-08-20 T154 Quickstart Run
+
+This run attempted every command and scenario in `quickstart.md` on the current host.
+Real Docker and Compose resources were used where possible.
+Setup, helper, resolver, loopback, low-port listener, hosts, doctor-failure, and uninstall host operations used injected test boundaries and temporary roots.
+No command used `sudo`, changed `/etc/hosts`, or added a `lo0` alias.
+
+Host facts:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Release host | PASS | macOS 26.5.2 arm64, Apple M4 Pro, Go 1.26.6 |
+| Docker | PASS | OrbStack context; client and server 29.4.0, API 1.54 |
+| Compose | PASS | Docker Compose 5.1.2 |
+| Source clients | PARTIAL | `curl` 8.7.1 and `psql` 16.15 were installed. Host `redis-cli` was absent, so Redis CLI checks used `redis-cli` 7.4.10 from the cached `redis:7-alpine` image. |
+| Cached fixtures | PASS | `busybox:1.37`, `postgres:16-alpine`, and `redis:7-alpine` were present before offline tests |
+| Privileged host state | PASS, NOT MUTATED | Post-run `ifconfig lo0` showed only `127.0.0.1/8`; `/etc/hosts` SHA-256 was `7876bcd13c38a90fa6b6abd2585e9ad4b4d54b255be24e389d6d856cf702cec5`. All helper hosts and loopback runners used temporary paths or injected command runners. |
+
+### Build and aggregate commands
+
+| Command | Result | Evidence |
+|---|---|---|
+| `make build` | PASS | Built `bin/codock` and `bin/codock-host-helper` |
+| `make test` | PASS | All default packages passed; performance package completed in 23.092s |
+| `go test ./test/contract -count=1` | PASS | Contract package passed in 1.190s |
+| `make integration` | FAIL, EXPECTED HOST GATE | All reported packages passed except `TestLoopbackBindPlatformBehavior/with_explicit_32_aliases`. `lo0` lacked `127.80.1.10/32` and `127.80.1.11/32`; no aliases were added. |
+| `go test -tags=integration ./test/integration -skip '^TestLoopbackBindPlatformBehavior$' -count=1 -v` | FAIL | Most supported tests passed, but `TestComposeCapturedGraphCanonicalRuntime` failed because `ROOT_IMAGE` was missing and `TestComposePrivateStreamsAndCanonicalLifecycleHandoff` received truncated canonical JSON. |
+| Focused private-stream rerun | FAIL | The captured-graph test passed in 12.33s. The private-stream lifecycle test failed again with truncated canonical JSON, then a second isolated attempt timed out after 300s and left one Compose child, which was terminated. |
+| `make e2e` | FAIL | The aggregate run failed after 230.503s. Local-only and standard-client tests received PostgreSQL startup EOFs. |
+| Focused failed-E2E rerun | PASS | `TestExternalDockerPeerCannotReachLocalOnlyEndpoints` and `TestEndpointDiscoveryWorksWithCurlPsqlAndRedisCLI` both passed in 31.735s after OrbStack was found stopped and started again. The original aggregate failures remain recorded. |
+
+OrbStack stopped after the timed-out private-stream test and its Docker socket disappeared.
+`orb status` reported `Stopped`; after terminating only the orphaned Compose process, `orb start` restored Engine 29.4.0.
+No project containers were present when the engine returned.
+
+### Command and scenario ledger
+
+| Quickstart command or scenario | Result | Command or test evidence |
+|---|---|---|
+| Build binaries | PASS | `make build` |
+| Unit tests | PASS | `make test` |
+| Contract tests | PASS | `go test ./test/contract -count=1` |
+| Full integration command | FAIL | `make integration`; explicit helper-backed macOS alias capability failure |
+| Supported integration command | FAIL | Supported run excluding only the alias capability test reached all tests but hit the two private-stream failures above |
+| Full E2E command | FAIL WITH FOCUSED PASS | `make e2e`; two PostgreSQL EOFs, followed by a passing focused rerun |
+| `codock setup`, including preview, enrollment, repeat, and fixed elevation target | PASS WITH INJECTED HOST OPERATIONS | `go test ./internal/cli -count=1 -v`; focused contract run; `TestRepeatedSetupConvergesThroughInjectedHostOperations` |
+| Real packaged-helper setup | BLOCKED | No trusted packaged helper or administrator-reviewed real-host install target is installed. Running the source binary against real host paths would violate this run's safety boundary. |
+| `codock doctor` and `codock doctor --json` | PASS WITH INJECTED BOUNDARIES | CLI golden tests passed; `TestDoctorInjectedCapabilityBoundaries` ran healthy baselines and every injected failure |
+| Private state and sockets against another UID | BLOCKED AFTER ATTEMPT | Owner modes and subprocess API access passed. `TestLocalUserSecuritySocketStateHelperReceiptAndArtifactPermissions` reported that credential-switched cross-UID checks require a root test runner. |
+| Prepare conflicting fixtures and source checksums | PASS | Committed project A and B fixtures contain all four fixed ports and valid manifests; the multi-project E2E checked every source checksum before and after use |
+| Absolute, parent-traversing, dynamic, symlinked, oversized, control-character, shell, and option-like inputs | PASS | Hostile-input integration tests rejected each case before lifecycle mutation |
+| `codock up` for project A and B | PASS, 20/20 | `TestTwoConflictingProjectsExposeEightStableEndpointsWithoutSourceMutation -count=20`; 567.885s |
+| Stable endpoint names and no upstream binding disclosure | PASS | Multi-project E2E asserted eight canonical endpoint responses and rejected internal binding fields in output |
+| Ordinary Docker inspection and logs | PASS | Multi-project and adoption E2Es found labeled containers with `docker ps`, `docker inspect`, and `docker logs` |
+| HTTP routing for all four quickstart hostnames | PASS WITH INJECTED RESOLVER/LISTENER | Multi-project E2E returned each fixture identity through real Caddy routes |
+| Response streaming, request streaming, SSE, WebSocket, large upload, and live route replacement | PASS | Focused `TestHTTPGatewaySpike`; all seven subtests passed in 0.02s, including the 8 MB upload |
+| PostgreSQL same-port isolation | PASS WITH INJECTED LISTENERS | Multi-project E2E wrote and read distinct project data; focused TCP proxy PostgreSQL isolation passed; the standard-client E2E passed with `psql` after its aggregate EOF |
+| Redis same-port isolation | PASS WITH INJECTED LISTENERS | Multi-project E2E wrote and read distinct Redis values; focused TCP proxy Redis isolation passed; cached-image `redis-cli` returned `PONG` in the standard-client E2E |
+| `codock up --env main` and `codock up --env feature-auth` | PASS, 20/20 | `TestMainAndFeatureEnvironmentIsolationAndConcurrency -count=20`; 516.191s |
+| Environment hostname, PostgreSQL, Redis, network, and volume isolation | PASS, 20/20 | The same 20-trial E2E checked all endpoint names, data values, Compose projects, networks, and volumes |
+| Concurrent unrelated mutations and same-environment FIFO | PASS | Focused worker and maintenance tests passed for bounded parallel work, same-environment order, durable resume, and queue draining |
+| `codock ps` and exact JSON filters | PASS WITH INJECTED DAEMON | CLI and daemon query contract tests passed human output, one-value JSON, exact equality filters, streams, and exit codes |
+| All `codock endpoint db` formats | PASS WITH INJECTED DAEMON | Address, URL, JSON, env, HTTP port-80, missing-scheme, and credential-omission golden tests passed |
+| Recreate a managed service 20 times | PASS, 20/20 | `TestContainerRestartRebindsStableEndpointsWithinThirtySeconds -count=20`; 314.792s |
+| Restart Codock 20 times | PASS, 20/20 WITH INJECTED HOST ADAPTER | `TestDaemonRestartRestoresRoutesListenersAndStatusesWithinThirtySeconds -count=20`; 303.231s |
+| Restart Docker 20 times | BLOCKED, 20/20 ATTEMPTED | `TestDockerRestartRestoresStableEndpointsWithinThirtySeconds -count=20 -v` skipped each attempt because `CODOCK_E2E_DOCKER_RESTART_COMMAND` is allowed only on a disposable release host |
+| Verified listener conflict during recovery | PASS WITH INJECTED FAILURE | Doctor and scripted diagnostic tests returned failed/degraded status with exact resource, impact, and remediation |
+| Local-only HTTP, PostgreSQL, and Redis from a Docker peer | PASS ON ORBSTACK AFTER FOCUSED RERUN | `TestExternalDockerPeerCannotReachLocalOnlyEndpoints` proved local reachability and peer refusal for all three protocols |
+| Physical LAN or positive-control external peer | BLOCKED AFTER ATTEMPT | `TestSecuritySpikeExternalDockerPeerCannotReachLoopbackListener` started wildcard and loopback listeners, but the OrbStack peer could not reach the wildcard control through the host LAN address, so the test skipped before claiming isolation |
+| Normal down/up preserves data and the other environment | PASS | `TestDownIsIsolatedAndRetainsEndpointAllocationAndData`; 39.27s |
+| `codock down --volumes` removes only exactly owned data | PASS, 20/20 | `TestOwnedVolumeDeletionSafetyTwentyTrials`; 20 owned volumes removed and ambiguous, external, replacement, bind, and other data preserved in 4.228s |
+| Four named volume crash windows | FAIL, ATTEMPTED BUT NOT FULLY INJECTED | The 20-trial volume test and 20-count external-phase test were run. They cover durable claims, unobserved preservation, exact-label reinspection, not-found convergence, and mismatched replacement data, but no test injects process death at each of the four exact Compose/deletion boundaries named by the quickstart. |
+| Interrupt up/down after every external phase | PASS, 20/20 | `TestCrashAfterEveryExternalPhaseObservesBeforeRetry -count=20`; all 14 phases passed on every run in 2.910s |
+| Missing service, unsupported manifest, unsafe publication, global names, host network, and external network diagnostics | PASS | Focused contract tests ran every listed validation problem and checked corrective fields |
+| Docker unavailable, remote/restricted context, listener conflict, resolver failure, partial startup, and VPN suspicion | PASS WITH INJECTED FAILURES | Doctor integration and SC-008 scripted E2E tests passed; VPN and rootless uncertainty remained warnings |
+| Hostile input and credential tracing through state, output, diagnostics, artifacts, and logs | PASS | Focused hostile-input and credential-canary integration tests passed |
+| Project containers receive no Docker control path | PASS | Adoption E2E inspected every mount and environment and found no Docker socket, `/run/docker`, or `DOCKER_HOST` |
+| Offline setup/up/ps/endpoint/doctor/down/recovery behavior | PASS WITH REJECTING PROXY BOUNDARY | Cached-image security test and adoption E2E passed with standard proxy variables pointed at a rejecting local proxy; zero proxy requests were observed |
+| 10 environments, 100 endpoints, 100 command trials | PASS ON CURRENT HOST | `TestCommandLatencyDistributions`; all 100 `ps`, endpoint, and doctor trials completed under two seconds in 22.229s |
+| SC-007 reference-host performance criterion | BLOCKED | Current host has 14 logical CPUs and 24 GB RAM, not the required four logical CPUs and 8 GB reference configuration |
+| Multi-project and parallel-environment release repetition | PASS ON CURRENT MATRIX ENTRY | Both E2Es passed 20/20; other release targets remain unavailable |
+| SC-006, SC-008, and SC-012 participant protocol | BLOCKED AFTER EVIDENCE CHECK | `usability-validation.md` is absent. The explicit file check failed, and no ten-participant timing, diagnostic, task-order, or preference evidence exists. Automated SC-008 scripts passed but do not replace participants. |
+| `codock uninstall` twice | PASS WITH INJECTED HOST OPERATIONS | CLI, daemon, maintenance, host-helper, and E2E uninstall tests passed attachment/idempotency, interruption resume, verified removal, conflict preservation, and project-data retention |
+| Ordinary Compose escape hatch | PASS WITH REAL COMPOSE | `TestOrdinaryComposeWithRecordedProjectNamePreservesCodockData`; unchanged source started with the recorded project name and read the retained marker |
+| Moved-project `--forget`, repeat, identity reuse, and source-less volume refusal | PASS | `TestMovedProjectSourceLessForgetPreservesDataAndIsIdempotent`; 17.01s |
+| Queued up/down/setup/uninstall ordering and closed intake | PASS WITH INJECTED QUEUES | Focused state, daemon, and reconcile maintenance tests passed FIFO drain, accepted retry, uninstall-last ordering, closed mutation/setup intake, and prevention of late resource creation |
+| Docker Desktop, native Linux, rootless Linux, and other release hosts | BLOCKED | Only the current macOS arm64 OrbStack matrix entry was available |
+
+Focused data-plane confirmation:
+
+```text
+go test -tags=integration ./test/integration \
+  -run '^Test(HTTPGatewaySpike|TCPProxySpikePreservesBidirectionalForwardingAndHalfClose|TCPProxySpikeForwardsPostgreSQL|TCPProxySpikeForwardsRedis|TCPProxyIsolatesPostgreSQLOnCanonicalPort|TCPProxyIsolatesRedisOnCanonicalPort)$' \
+  -count=1 -v                                                     PASS, 7.302s
+```
+
+The current-host quickstart inventory is complete: each item has a PASS, FAIL, or BLOCKED result backed by an attempted command or test.
+This closes T154 as an execution task, but it does not approve a release.
+The private-stream failure, exact volume crash-window gap, helper-backed host path, Docker restart gate, physical-peer gate, reference host, remaining release hosts, and participant protocols remain open.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

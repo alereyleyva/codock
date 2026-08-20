@@ -1,0 +1,122 @@
+# Release Acceptance
+
+**Assessment date**: 2026-08-20
+
+**Release outcome**: BLOCKED
+
+This checklist applies the [SC-001 through SC-012 measurement protocols](spec.md#measurable-outcomes) to recorded evidence only.
+`PASS` means the exact protocol and threshold are complete.
+`FAIL` means the complete protocol ran and missed its threshold.
+`BLOCKED` means required evidence, host capability, release-target coverage, or participants are missing.
+Injected-host, skipped, partial, and non-reference-host runs are supporting evidence, not substitutes for the required protocol.
+
+No criterion has a completed protocol that missed its threshold, so none is marked `FAIL`.
+The checklist is complete even though release approval is blocked.
+
+## Summary
+
+| Criterion | Status | Blocking reason |
+|---|---|---|
+| SC-001 | BLOCKED | The eight-endpoint run used injected listeners instead of helper-managed addresses and port 80. |
+| SC-002 | BLOCKED | Its required same acceptance run is not complete on the real host path. |
+| SC-003 | BLOCKED | The 20 runs used the injected host adapter rather than the release host path. |
+| SC-004 | BLOCKED | Canonical-port tests and project-isolation tests are separate; helper-provisioned same-port project endpoints have not run. |
+| SC-005 | BLOCKED | Only service recreation reached 20 trials; Codock restart, Docker restart, and release-target coverage are incomplete. |
+| SC-006 | BLOCKED | The ten-participant protocol has not run. |
+| SC-007 | BLOCKED | The 100-trial run used a 14-core, 24 GB host instead of the required four-core, 8 GB reference host. |
+| SC-008 | BLOCKED | Automated scripts passed, but the required ten-participant result has not been collected. |
+| SC-009 | BLOCKED | No external peer with a successful LAN positive control has tested the real managed host path. |
+| SC-010 | BLOCKED | The 20 deletion trials passed, but complete real-host shutdown and uninstall preservation evidence is missing. |
+| SC-011 | BLOCKED | No release-matrix row has passed the complete package and host path. |
+| SC-012 | BLOCKED | The ten-participant alternating-order comparison has not run. |
+
+## Evidence
+
+### SC-001: BLOCKED
+
+- Automated evidence: [`TestTwoConflictingProjectsExposeEightStableEndpointsWithoutSourceMutation`](../../test/e2e/multi_project_test.go#L16) checks two real Compose projects, eight responses, and isolation.
+- Host evidence: [T041 passed on macOS arm64 with OrbStack and an injected host adapter](runtime-validation.md#2026-08-18-us1-vertical-slice). The adapter replaced helper-managed aliases and the privileged port 80 listener, so it did not exercise the exact public endpoint path.
+- Human evidence: Not required by SC-001.
+- Decision: `BLOCKED` until all eight reported endpoints are exercised through the installed helper, resolver, and canonical listeners on a release host.
+
+### SC-002: BLOCKED
+
+- Automated evidence: [`TestTwoConflictingProjectsExposeEightStableEndpointsWithoutSourceMutation`](../../test/e2e/multi_project_test.go#L16) hashes every fixture file before startup, checks the hashes afterward, and validates the stable endpoint surface.
+- Host evidence: [T041 recorded unchanged source checksums and canonical-only operation output](runtime-validation.md#2026-08-18-us1-vertical-slice), but the same run used injected host listeners. [The initial OrbStack validation](runtime-validation.md#results) also recorded unchanged source files and distinct Docker-assigned loopback ports.
+- Human evidence: Not required by SC-002.
+- Decision: `BLOCKED` because SC-002 requires the same exact acceptance run as SC-001, which remains incomplete on the real host path.
+
+### SC-003: BLOCKED
+
+- Automated evidence: [`TestMainAndFeatureEnvironmentIsolationAndConcurrency`](../../test/e2e/multi_environment_test.go#L16) starts `main` and `feature-auth` concurrently and checks hostnames, Compose resources, PostgreSQL data, and Redis data.
+- Host evidence: [T079 completed 20 of 20 Docker-backed trials](runtime-validation.md#2026-08-18-us2-parallel-environments), but the section states that this is OrbStack and injected-host evidence only.
+- Human evidence: Not required by SC-003.
+- Decision: `BLOCKED` until the 20-run acceptance protocol exercises the installed resolver and helper-managed listeners rather than the injected adapter.
+
+### SC-004: BLOCKED
+
+- Automated evidence: [`TestTCPProxyIsolatesPostgreSQLOnCanonicalPort`](../../test/integration/tcp_proxy_test.go#L147) and [`TestTCPProxyIsolatesRedisOnCanonicalPort`](../../test/integration/tcp_proxy_test.go#L181) check isolated data through two listeners on ports 5432 and 6379. [`TestTwoConflictingProjectsExposeEightStableEndpointsWithoutSourceMutation`](../../test/e2e/multi_project_test.go#L16) separately checks two real Compose projects through injected listeners.
+- Host evidence: [T032 passed real PostgreSQL and Redis forwarding](runtime-validation.md#2026-08-18-us1-spike-run), and [T041 passed project isolation with an injected host adapter](runtime-validation.md#2026-08-18-us1-vertical-slice). The [remaining gates](runtime-validation.md#remaining-gates) explicitly require same-port isolation through helper-provisioned addresses.
+- Human evidence: Not required by SC-004.
+- Decision: `BLOCKED` because no recorded run combines two prepared projects, both canonical ports, stable names, helper-provisioned addresses, and simultaneous data-isolation checks.
+
+### SC-005: BLOCKED
+
+- Automated evidence: [`TestContainerRestartRebindsStableEndpointsWithinThirtySeconds`](../../test/e2e/recovery_test.go#L20), [`TestDaemonRestartRestoresRoutesListenersAndStatusesWithinThirtySeconds`](../../test/e2e/recovery_test.go#L60), and the gated [`TestDockerRestartRestoresStableEndpointsWithinThirtySeconds`](../../test/e2e/recovery_test.go#L108) implement the three recovery cases.
+- Host evidence: [The recovery run](runtime-validation.md#2026-08-19-us4-recovery-and-interruption-slice) records service recreation at 20 of 20, one Codock restart, and no Docker restart. It also lacks helper-managed listeners and the other release targets.
+- Human evidence: Not required by SC-005.
+- Decision: `BLOCKED` until 20 service, 20 Codock, and 20 Docker restart trials pass on every release target with all prerequisites verified before each trial.
+
+### SC-006: BLOCKED
+
+- Automated evidence: None can satisfy this participant criterion.
+- Host evidence: No fully supported host is available; [the release support matrix has no supported row](../../docs/release-support.md#validation-status).
+- Human evidence: None. [T155 remains open](tasks.md#phase-9-polish-and-cross-cutting-concerns), and the required `usability-validation.md` result does not exist.
+- Decision: `BLOCKED` until at least 9 of 10 eligible first-time participants complete the protocol in under 10 minutes on a supported prepared host.
+
+### SC-007: BLOCKED
+
+- Automated evidence: [`TestCommandFixtureHasTenActiveEnvironmentsAndOneHundredEndpoints`](../../test/performance/commands_test.go#L46) verifies the fixture size, and [`TestCommandLatencyDistributions`](../../test/performance/commands_test.go#L69) runs 100 process-level trials for each command and enforces at least 95 under two seconds.
+- Host evidence: [All 300 trials passed](runtime-validation.md#2026-08-20-command-performance), but the recorded host had 14 logical CPUs and 24 GB RAM. The specification requires four logical CPUs and 8 GB available memory.
+- Human evidence: Not required by SC-007.
+- Decision: `BLOCKED` until the same trial runs on the exact release-reference host configuration.
+
+### SC-008: BLOCKED
+
+- Automated evidence: [`TestSC008ScriptedFirstUserFailures`](../../test/e2e/diagnostics_test.go#L16) checks all five scripted failures for the required resource and remediation.
+- Host evidence: [T118 and T127 passed as automated evidence](runtime-validation.md#2026-08-19-us5-diagnostics-slice). The record explicitly says this is not the required participant result.
+- Human evidence: None. [T155 remains open](tasks.md#phase-9-polish-and-cross-cutting-concerns), and no participant results have been recorded.
+- Decision: `BLOCKED` until at least 9 of the 10 SC-006 participants identify the resource and next action in at least four of five scenarios.
+
+### SC-009: BLOCKED
+
+- Automated evidence: [`TestExternalDockerPeerCannotReachLocalOnlyEndpoints`](../../test/e2e/local_only_test.go#L13) checks HTTP, PostgreSQL, and Redis through injected listeners. [`TestSecuritySpikeExternalDockerPeerCannotReachLoopbackListener`](../../test/integration/security_spike_test.go#L20) requires a reachable wildcard listener as its positive control before accepting peer-refusal evidence.
+- Host evidence: [T042 passed against an OrbStack container but is not physical-LAN release evidence](runtime-validation.md#2026-08-18-us1-vertical-slice). [T129 skipped the isolation assertion](runtime-validation.md#2026-08-20-us6-adoption-and-uninstall-slice) because the peer could not reach the positive-control listener.
+- Human evidence: Not required by SC-009.
+- Decision: `BLOCKED` until a separate physical peer or Linux network namespace can reach a positive control and cannot reach any real managed endpoint through the host LAN address.
+
+### SC-010: BLOCKED
+
+- Automated evidence: [`TestOwnedVolumeDeletionSafetyTwentyTrials`](../../test/e2e/volume_safety_test.go#L24) checks exact owned-volume deletion and preservation of ambiguous, external, bind-mounted, and replacement data for 20 trials. [`TestComposeDownPreservesNamedVolumeByDefault`](../../test/integration/down_test.go#L20), [`TestDownIsIsolatedAndRetainsEndpointAllocationAndData`](../../test/e2e/down_isolation_test.go#L15), and [`TestInterruptedUninstallPreservesModifiedArtifactsAndProjectData`](../../test/e2e/uninstall_test.go#L51) cover parts of shutdown and removal preservation.
+- Host evidence: [The 20 current-host volume-safety trials passed](runtime-validation.md#2026-08-19-us4-volume-safety-slice). [Down and forget used real Compose with injected host operations](runtime-validation.md#2026-08-19-us4-down-and-forget-slice), while [uninstall used injected temporary-directory host operations](runtime-validation.md#2026-08-20-us6-adoption-and-uninstall-slice).
+- Human evidence: Not required by SC-010.
+- Decision: `BLOCKED` until one complete real-host protocol verifies normal shutdown and installed Codock removal while preserving every listed data and unrelated-resource class. The explicit deletion half has passing 20-trial evidence.
+
+### SC-011: BLOCKED
+
+- Automated evidence: The relevant suites exist, but cross-compilation and per-platform tests do not establish host support. [T148 remains open](tasks.md#phase-8-user-story-6---adopt-codock-without-surrendering-project-control-priority-p6).
+- Host evidence: [The release matrix](../../docs/release-support.md#validation-status) has one partial OrbStack row and no supported rows. [Runtime validation](runtime-validation.md#release-matrix) has no Docker Desktop or Linux run and only partial macOS arm64 OrbStack evidence.
+- Human evidence: Not required by SC-011.
+- Decision: `BLOCKED` until SC-001 through SC-005, SC-009 through SC-010, and User Story 6 scenarios 1-13 pass on every matrix combination selected for the release.
+
+### SC-012: BLOCKED
+
+- Automated evidence: None can establish participant preference or unassisted completion of the comparison task.
+- Host evidence: No supported prepared host has run this protocol; [the release support matrix has no supported row](../../docs/release-support.md#validation-status).
+- Human evidence: None. [T155 remains open](tasks.md#phase-9-polish-and-cross-cutting-concerns), and the alternating-order results have not been recorded.
+- Decision: `BLOCKED` until at least 8 of the 10 SC-006 participants prefer stable names and complete both simultaneous-project connection tasks without assistance.
+
+## Release Gates
+
+Release approval remains blocked by the missing helper-backed host path, Docker restart trials, external-peer positive-control test, reference-host performance run, complete release-target matrix, real-host uninstall preservation run, and participant protocols.
+These gaps agree with the [runtime remaining gates](runtime-validation.md#remaining-gates), the open validation tasks in [`tasks.md`](tasks.md), and the [release support matrix](../../docs/release-support.md#validation-status).
