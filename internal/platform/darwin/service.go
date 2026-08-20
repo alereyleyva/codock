@@ -46,6 +46,7 @@ type ServiceOptions struct {
 
 type Service struct {
 	uid            int
+	homeDir        string
 	executablePath string
 	servicePath    string
 	files          FileSystem
@@ -72,6 +73,7 @@ func NewService(options ServiceOptions) (*Service, error) {
 	}
 	return &Service{
 		uid:            options.UID,
+		homeDir:        options.HomeDir,
 		executablePath: options.ExecutablePath,
 		servicePath:    filepath.Join(options.HomeDir, "Library", "LaunchAgents", serviceFile),
 		files:          files,
@@ -93,7 +95,7 @@ func (service *Service) Install(ctx context.Context) (ServiceMode, error) {
 	if err := service.files.MkdirAll(filepath.Dir(service.servicePath), 0o700); err != nil {
 		return "", fmt.Errorf("create LaunchAgents directory: %w", err)
 	}
-	if err := service.files.WriteFile(service.servicePath, launchAgentDefinition(service.executablePath), 0o600); err != nil {
+	if err := service.files.WriteFile(service.servicePath, launchAgentDefinition(service.executablePath, service.homeDir), 0o600); err != nil {
 		return "", fmt.Errorf("write LaunchAgent: %w", err)
 	}
 	target := domain + "/" + serviceLabel
@@ -147,9 +149,10 @@ func (service *Service) RunForeground(ctx context.Context) error {
 	return nil
 }
 
-func launchAgentDefinition(executablePath string) []byte {
-	var escaped bytes.Buffer
-	_ = xml.EscapeText(&escaped, []byte(executablePath))
+func launchAgentDefinition(executablePath, homeDir string) []byte {
+	var escapedExecutable, escapedHome bytes.Buffer
+	_ = xml.EscapeText(&escapedExecutable, []byte(executablePath))
+	_ = xml.EscapeText(&escapedHome, []byte(homeDir))
 	return []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -158,10 +161,17 @@ func launchAgentDefinition(executablePath string) []byte {
   <string>com.codock.daemon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>` + escaped.String() + `</string>
+    <string>` + escapedExecutable.String() + `</string>
     <string>daemon</string>
     <string>run</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>` + escapedHome.String() + `</string>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
