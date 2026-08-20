@@ -131,12 +131,20 @@ func (proxy *Proxy) forward(downstream net.Conn, upstreamAddress string) {
 	go copyStream(results, downstream, upstream)
 
 	if err := <-results; err != nil {
+		proxy.reportForwardingError(upstreamAddress, err)
 		_ = downstream.Close()
 		_ = upstream.Close()
 	}
 	if err := <-results; err != nil {
+		proxy.reportForwardingError(upstreamAddress, err)
 		_ = downstream.Close()
 		_ = upstream.Close()
+	}
+}
+
+func (proxy *Proxy) reportForwardingError(upstreamAddress string, err error) {
+	if proxy.report != nil {
+		proxy.report(fmt.Errorf("forward TCP stream through %s: %w", upstreamAddress, err))
 	}
 }
 
