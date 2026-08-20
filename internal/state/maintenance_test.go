@@ -222,6 +222,154 @@ func TestRunningMaintenanceDoesNotQueueStartupRecovery(t *testing.T) {
 	}
 }
 
+func TestTerminalResidualUninstallRequeuesForNewRequest(t *testing.T) {
+	ctx := context.Background()
+	store := openDaemonlessMaintenanceStore(t)
+	now := fixtureTime().Add(time.Hour)
+	uninstall := finishUninstallForRetryTest(t, store, "first-request", maintenanceUninstallResult{Status: "residual"}, nil, now)
+	var sequence int64
+	if err := store.queryRow(ctx, `SELECT sequence FROM maintenance_queue WHERE operation_id = ?`, uninstall.ID).Scan(&sequence); err != nil {
+		t.Fatal(err)
+	}
+
+	retried, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused", RequestID: "retry-request", CreatedAt: now.Add(3 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Created || retried.Operation.ID != uninstall.ID || retried.Operation.Status != domain.OperationStatusQueued || retried.Operation.Phase != "queued" {
+		t.Fatalf("retried uninstall = %#v", retried)
+	}
+	if retried.Operation.StartedAt != nil || retried.Operation.FinishedAt != nil || retried.Operation.NextAttemptAt != nil || retried.Operation.LastErrorCode != "" || retried.Operation.LastErrorMessage != "" {
+		t.Fatalf("retry retained terminal state = %#v", retried.Operation)
+	}
+	var retainedSequence int64
+	if err := store.queryRow(ctx, `SELECT sequence FROM maintenance_queue WHERE operation_id = ?`, uninstall.ID).Scan(&retainedSequence); err != nil {
+		t.Fatal(err)
+	}
+	if retainedSequence != sequence {
+		t.Fatalf("queue sequence = %d, want %d", retainedSequence, sequence)
+	}
+	var result maintenanceUninstallResult
+	if err := store.MaintenanceResult(ctx, uninstall.ID, &result); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("cleared maintenance result error = %v", err)
+	}
+	maintenance, err := store.MaintenanceState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if maintenance.EnvironmentIntakeOpen || maintenance.SetupIntakeOpen || maintenance.UninstallOperationID != uninstall.ID {
+		t.Fatalf("maintenance state = %#v", maintenance)
+	}
+}
+
+func TestFailedUninstallRequeuesForNewRequest(t *testing.T) {
+	ctx := context.Background()
+	store := openDaemonlessMaintenanceStore(t)
+	now := fixtureTime().Add(time.Hour)
+	uninstall := finishUninstallForRetryTest(t, store, "first-request", nil, errors.New("uninstall failed"), now)
+	retried, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused", RequestID: "retry-request", CreatedAt: now.Add(3 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Operation.ID != uninstall.ID || retried.Operation.Status != domain.OperationStatusQueued || retried.Operation.LastErrorCode != "" || retried.Operation.LastErrorMessage != "" || retried.Operation.StartedAt != nil || retried.Operation.FinishedAt != nil {
+		t.Fatalf("retried failed uninstall = %#v", retried.Operation)
+	}
+}
+
+func TestSameUninstallRequestDoesNotRequeueTerminalOperation(t *testing.T) {
+	ctx := context.Background()
+	store := openDaemonlessMaintenanceStore(t)
+	now := fixtureTime().Add(time.Hour)
+	uninstall := finishUninstallForRetryTest(t, store, "first-request", maintenanceUninstallResult{Status: "residual"}, nil, now)
+	firstRetry, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused", RequestID: "retry-request", CreatedAt: now.Add(3 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StartOrResumeMaintenanceOperation(ctx, uninstall.ID, now.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveMaintenanceResult(ctx, uninstall.ID, maintenanceUninstallResult{Status: "residual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishMaintenanceOperation(ctx, uninstall.ID, nil, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	sameRetry, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused-again", RequestID: "retry-request", CreatedAt: now.Add(6 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameRetry.Operation.ID != firstRetry.Operation.ID || sameRetry.Operation.Status != domain.OperationStatusSucceeded {
+		t.Fatalf("same request submission = %#v", sameRetry)
+	}
+}
+
+func TestRemovedUninstallDoesNotRequeueForNewRequest(t *testing.T) {
+	ctx := context.Background()
+	store := openDaemonlessMaintenanceStore(t)
+	now := fixtureTime().Add(time.Hour)
+	uninstall := finishUninstallForRetryTest(t, store, "first-request", maintenanceUninstallResult{Status: "removed"}, nil, now)
+	attached, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused", RequestID: "new-request", CreatedAt: now.Add(3 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.Operation.ID != uninstall.ID || attached.Operation.Status != domain.OperationStatusSucceeded || attached.Operation.FinishedAt == nil {
+		t.Fatalf("removed uninstall attachment = %#v", attached)
+	}
+}
+
+func TestSucceededUninstallWithoutResultKeepsCompletedFallback(t *testing.T) {
+	ctx := context.Background()
+	store := openDaemonlessMaintenanceStore(t)
+	now := fixtureTime().Add(time.Hour)
+	uninstall := finishUninstallForRetryTest(t, store, "first-request", nil, nil, now)
+	attached, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "unused", RequestID: "new-request", CreatedAt: now.Add(3 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.Operation.ID != uninstall.ID || attached.Operation.Status != domain.OperationStatusSucceeded || attached.Operation.FinishedAt == nil {
+		t.Fatalf("completed uninstall attachment = %#v", attached)
+	}
+}
+
+func openDaemonlessMaintenanceStore(t *testing.T) *Store {
+	t.Helper()
+	store := openTestStore(t)
+	if err := store.CreateInstallation(context.Background(), fixtureInstallation()); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+type maintenanceUninstallResult struct {
+	Status string `json:"status"`
+}
+
+func finishUninstallForRetryTest(t *testing.T, store *Store, requestID domain.ID, result any, failure error, now time.Time) domain.Operation {
+	t.Helper()
+	ctx := context.Background()
+	submitted, err := store.SubmitUninstall(ctx, MaintenanceSubmission{OperationID: "uninstall", RequestID: requestID, CreatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StartOrResumeMaintenanceOperation(ctx, submitted.Operation.ID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if result != nil {
+		if err := store.SaveMaintenanceResult(ctx, submitted.Operation.ID, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.FinishMaintenanceOperation(ctx, submitted.Operation.ID, failure, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.Operation(ctx, submitted.Operation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return operation
+}
+
 func openMaintenanceStoreWithTwoEnvironments(t *testing.T) *Store {
 	t.Helper()
 	store := openAcceptedUpStore(t)

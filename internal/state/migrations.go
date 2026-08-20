@@ -47,7 +47,11 @@ func migrations() ([]migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read managed host state migration: %w", err)
 	}
-	return []migration{{version: 1, sql: string(initial)}, {version: 2, sql: string(identityClaims)}, {version: 3, sql: string(recoveryCheckpoints)}, {version: 4, sql: string(volumeClaims)}, {version: 5, sql: string(terminalForget)}, {version: 6, sql: string(installationMaintenance)}, {version: 7, sql: string(maintenanceResults)}, {version: 8, sql: string(managedHostState)}}, nil
+	uninstallRetries, err := migrationFiles.ReadFile("migrations/0009_uninstall_retries.sql")
+	if err != nil {
+		return nil, fmt.Errorf("read uninstall retries migration: %w", err)
+	}
+	return []migration{{version: 1, sql: string(initial)}, {version: 2, sql: string(identityClaims)}, {version: 3, sql: string(recoveryCheckpoints)}, {version: 4, sql: string(volumeClaims)}, {version: 5, sql: string(terminalForget)}, {version: 6, sql: string(installationMaintenance)}, {version: 7, sql: string(maintenanceResults)}, {version: 8, sql: string(managedHostState)}, {version: 9, sql: string(uninstallRetries)}}, nil
 }
 
 func (store *Store) migrate(ctx context.Context) error {

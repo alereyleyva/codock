@@ -98,6 +98,23 @@ func (store *Store) submitMaintenance(ctx context.Context, submission Maintenanc
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if action == domain.OperationActionUninstall {
+			err = tx.queryRow(ctx, `SELECT operation_id FROM uninstall_request_attachments WHERE request_id = ?`, submission.RequestID).Scan(&existingID)
+			if err == nil {
+				existing, loadErr := tx.Operation(ctx, existingID)
+				if loadErr != nil {
+					return loadErr
+				}
+				if existing.Action != action || !equalBytes(existing.RequestFingerprint, fingerprint) {
+					return ErrRequestIDConflict
+				}
+				accepted.Operation = existing
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 
 		maintenance, err := tx.MaintenanceState(ctx)
 		if err != nil {
@@ -107,6 +124,22 @@ func (store *Store) submitMaintenance(ctx context.Context, submission Maintenanc
 			operation, loadErr := tx.Operation(ctx, maintenance.UninstallOperationID)
 			if loadErr != nil {
 				return loadErr
+			}
+			if err := tx.exec(ctx, `INSERT INTO uninstall_request_attachments (request_id, operation_id, created_at) VALUES (?, ?, ?)`, submission.RequestID, operation.ID, encodeTime(submission.CreatedAt)); err != nil {
+				return err
+			}
+			retry, retryErr := tx.shouldRetryUninstall(ctx, operation)
+			if retryErr != nil {
+				return retryErr
+			}
+			if retry {
+				if err := tx.exec(ctx, `UPDATE operations SET status = 'queued', phase = 'queued', last_error_code = NULL, last_error_message = NULL, next_attempt_at = NULL, started_at = NULL, finished_at = NULL, maintenance_result = NULL WHERE id = ? AND action = 'uninstall' AND status IN ('succeeded', 'failed')`, operation.ID); err != nil {
+					return err
+				}
+				operation, loadErr = tx.Operation(ctx, operation.ID)
+				if loadErr != nil {
+					return loadErr
+				}
 			}
 			accepted.Operation = operation
 			return nil
@@ -129,11 +162,36 @@ func (store *Store) submitMaintenance(ctx context.Context, submission Maintenanc
 			if err := tx.exec(ctx, `UPDATE installation_maintenance SET environment_intake_open = 0, setup_intake_open = 0, uninstall_operation_id = ? WHERE installation_id = ? AND uninstall_operation_id IS NULL`, operation.ID, maintenance.InstallationID); err != nil {
 				return err
 			}
+			if err := tx.exec(ctx, `INSERT INTO uninstall_request_attachments (request_id, operation_id, created_at) VALUES (?, ?, ?)`, submission.RequestID, operation.ID, encodeTime(submission.CreatedAt)); err != nil {
+				return err
+			}
 		}
 		accepted = SubmittedMaintenance{Operation: operation, Created: true}
 		return nil
 	})
 	return accepted, err
+}
+
+func (store *Store) shouldRetryUninstall(ctx context.Context, operation domain.Operation) (bool, error) {
+	if operation.Status == domain.OperationStatusFailed {
+		return true, nil
+	}
+	if operation.Status != domain.OperationStatusSucceeded {
+		return false, nil
+	}
+	var encoded string
+	if err := store.queryRow(ctx, `SELECT maintenance_result FROM operations WHERE id = ? AND maintenance_result IS NOT NULL`, operation.ID).Scan(&encoded); errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	var result struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &result); err != nil {
+		return false, err
+	}
+	return result.Status == "residual", nil
 }
 
 func (store *Store) MaintenanceState(ctx context.Context) (InstallationMaintenance, error) {

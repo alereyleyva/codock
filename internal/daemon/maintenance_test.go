@@ -122,7 +122,7 @@ func TestMaintenanceServiceSubmitsPollsAndAttachesOneUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "different-retry"})
+	retry, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +170,127 @@ func TestMaintenanceServicePollsTerminalUninstallResultAfterRestart(t *testing.T
 	}
 	if secondRunner.calls != 0 {
 		t.Fatalf("terminal uninstall reran %d times", secondRunner.calls)
+	}
+}
+
+func TestMaintenanceServiceRetriesTerminalResidualUninstallWithSameOperation(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	runner := &sequencedUninstallRunner{results: []reconcile.UninstallResult{
+		{Status: reconcile.UninstallStatusResidual, ResidualActions: []reconcile.ResidualAction{{Resource: "/tmp/generated", Message: "modified", Remediation: "remove manually"}}},
+		{Status: reconcile.UninstallStatusRemoved, Removed: []string{"/tmp/generated"}},
+	}}
+	service, err := NewMaintenanceService(MaintenanceServiceOptions{Context: context.Background(), Store: store, Setup: &setupRunnerStub{}, Uninstall: runner, Drain: func(context.Context) error { return nil }, NewID: sequentialMaintenanceID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	first, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstResult := waitForMaintenanceOperation(t, service, first.OperationID)
+	if firstResult.Result == nil || firstResult.Result.Uninstall == nil || firstResult.Result.Uninstall.Status != reconcile.UninstallStatusResidual {
+		t.Fatalf("first uninstall = %#v", firstResult)
+	}
+	retry, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "retry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry.OperationID != first.OperationID || retry.Status != domain.OperationStatusQueued {
+		t.Fatalf("retry accepted = %#v", retry)
+	}
+	removed := waitForMaintenanceOperation(t, service, retry.OperationID)
+	if removed.Result == nil || removed.Result.Uninstall == nil || removed.Result.Uninstall.Status != reconcile.UninstallStatusRemoved || runner.callCount() != 2 {
+		t.Fatalf("retried uninstall = %#v, calls = %d", removed, runner.callCount())
+	}
+}
+
+func TestMaintenanceServiceRetriesFailedUninstallOnlyForNewRequest(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	runner := &sequencedUninstallRunner{
+		results: []reconcile.UninstallResult{{}, {Status: reconcile.UninstallStatusRemoved}},
+		errors:  []error{errors.New("failed"), nil},
+	}
+	service, err := NewMaintenanceService(MaintenanceServiceOptions{Context: context.Background(), Store: store, Setup: &setupRunnerStub{}, Uninstall: runner, Drain: func(context.Context) error { return nil }, NewID: sequentialMaintenanceID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	first, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed := waitForMaintenanceOperation(t, service, first.OperationID); failed.Status != domain.OperationStatusFailed {
+		t.Fatalf("failed uninstall = %#v", failed)
+	}
+	same, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if same.Status != domain.OperationStatusFailed || runner.callCount() != 1 {
+		t.Fatalf("same request = %#v, calls = %d", same, runner.callCount())
+	}
+	retry, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "retry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := waitForMaintenanceOperation(t, service, retry.OperationID)
+	if retry.OperationID != first.OperationID || removed.Result == nil || removed.Result.Uninstall == nil || removed.Result.Uninstall.Status != reconcile.UninstallStatusRemoved || runner.callCount() != 2 {
+		t.Fatalf("failed retry = %#v, operation = %#v, calls = %d", retry, removed, runner.callCount())
+	}
+}
+
+func TestMaintenanceServiceDoesNotRetryRemovedUninstallForNewRequest(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	runner := &sequencedUninstallRunner{results: []reconcile.UninstallResult{{Status: reconcile.UninstallStatusRemoved}}}
+	service, err := NewMaintenanceService(MaintenanceServiceOptions{Context: context.Background(), Store: store, Setup: &setupRunnerStub{}, Uninstall: runner, Drain: func(context.Context) error { return nil }, NewID: sequentialMaintenanceID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	first, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := waitForMaintenanceOperation(t, service, first.OperationID)
+	attached, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if attached.OperationID != first.OperationID || attached.Status != domain.OperationStatusSucceeded || runner.callCount() != 1 {
+		t.Fatalf("removed attachment = %#v, first = %#v, calls = %d", attached, want, runner.callCount())
+	}
+}
+
+func TestMaintenanceServiceRetriesPersistedResidualAfterRestart(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	firstRunner := &sequencedUninstallRunner{results: []reconcile.UninstallResult{{Status: reconcile.UninstallStatusResidual}}}
+	firstService, err := NewMaintenanceService(MaintenanceServiceOptions{Context: context.Background(), Store: store, Setup: &setupRunnerStub{}, Uninstall: firstRunner, Drain: func(context.Context) error { return nil }, NewID: sequentialMaintenanceID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := firstService.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForMaintenanceOperation(t, firstService, accepted.OperationID)
+	firstService.Close()
+
+	secondRunner := &sequencedUninstallRunner{results: []reconcile.UninstallResult{{Status: reconcile.UninstallStatusRemoved}}}
+	secondService, err := NewMaintenanceService(MaintenanceServiceOptions{Context: context.Background(), Store: store, Setup: &setupRunnerStub{}, Uninstall: secondRunner, Drain: func(context.Context) error { return nil }, NewID: sequentialMaintenanceID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(secondService.Close)
+	retry, err := secondService.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "after-restart"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := waitForMaintenanceOperation(t, secondService, retry.OperationID)
+	if retry.OperationID != accepted.OperationID || removed.Result == nil || removed.Result.Uninstall == nil || removed.Result.Uninstall.Status != reconcile.UninstallStatusRemoved || secondRunner.callCount() != 1 {
+		t.Fatalf("restart retry = %#v, operation = %#v, calls = %d", retry, removed, secondRunner.callCount())
 	}
 }
 
@@ -238,6 +359,27 @@ func TestMaintenanceServiceFinalizesOnlyPersistedRemovedUninstall(t *testing.T) 
 	}
 }
 
+func TestMaintenanceServiceRejectsResidualUninstallFinalization(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	service, err := NewMaintenanceService(MaintenanceServiceOptions{
+		Context: context.Background(), Store: store, Setup: &setupRunnerStub{},
+		Uninstall: &uninstallRunnerStub{result: reconcile.UninstallResult{Status: reconcile.UninstallStatusResidual, ResidualActions: []reconcile.ResidualAction{{Resource: "/tmp/generated"}}}},
+		Drain:     func(context.Context) error { return nil }, NewID: sequentialMaintenanceID(), Finalize: func() {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	accepted, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "uninstall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForMaintenanceOperation(t, service, accepted.OperationID)
+	if _, err := service.PrepareUninstallFinalization(context.Background()); err == nil {
+		t.Fatal("residual uninstall was allowed to finalize")
+	}
+}
+
 func openDaemonMaintenanceStore(t *testing.T) *state.Store {
 	t.Helper()
 	store, err := state.Open(context.Background(), filepath.Join(t.TempDir(), "codock.db"))
@@ -293,6 +435,35 @@ type uninstallRunnerStub struct {
 
 type interruptingUninstallRunner struct {
 	started chan struct{}
+}
+
+type sequencedUninstallRunner struct {
+	mu      sync.Mutex
+	results []reconcile.UninstallResult
+	errors  []error
+	calls   int
+}
+
+func (runner *sequencedUninstallRunner) Uninstall(context.Context, ...domain.ID) (reconcile.UninstallResult, error) {
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	index := runner.calls
+	runner.calls++
+	var result reconcile.UninstallResult
+	if index < len(runner.results) {
+		result = runner.results[index]
+	}
+	var err error
+	if index < len(runner.errors) {
+		err = runner.errors[index]
+	}
+	return result, err
+}
+
+func (runner *sequencedUninstallRunner) callCount() int {
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	return runner.calls
 }
 
 func (runner *interruptingUninstallRunner) Uninstall(ctx context.Context, _ ...domain.ID) (reconcile.UninstallResult, error) {
