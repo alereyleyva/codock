@@ -259,7 +259,7 @@ description: "Implementation tasks for Codock local orchestration"
 
 - [ ] T128 [P] [US6] Build and run package-trust, administrator-enrollment, peer-authentication, descriptor-passing, hosts transaction, interrupted setup, and uninstall spikes in test/integration/host_helper_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T129 [P] [US6] Build and run external-peer LAN, VPN-warning, restricted-Docker, and offline-operation spikes in test/integration/security_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
-- [ ] T130 [P] [US6] Write helper enrollment, installed-artifact trust, authorized UID, CIDR replacement refusal, and bootstrap argument contract tests in test/contract/host_helper_enroll_test.go
+- [X] T130 [P] [US6] Write helper enrollment, installed-artifact trust, authorized UID, CIDR replacement refusal, and bootstrap argument contract tests in test/contract/host_helper_enroll_test.go
 - [ ] T131 [P] [US6] Write setup and uninstall CLI/daemon contract tests for idempotency, maintenance ordering, mutation-intake closure, residual conflicts, and JSON output in test/contract/setup_uninstall_test.go
 - [ ] T132 [P] [US6] Write cross-account daemon socket, state file, helper API, receipt, and generated-artifact permission tests in test/integration/local_user_security_test.go
 - [ ] T133 [P] [US6] Write hostile manifest path, shell metacharacter, option injection, symlink swap, oversized input, and control-character tests in test/integration/project_input_security_test.go
@@ -269,8 +269,8 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Implementation
 
-- [ ] T137 [P] [US6] Implement helper installed-file ownership, mode, symlink, signer/package-record, protocol, and installation-identity verification in internal/hosthelper/trust_darwin.go and internal/hosthelper/trust_linux.go
-- [ ] T138 [US6] Implement the fixed administrator enrollment command with displayed authority, local UID validation, approved 127/8 CIDR validation, atomic root receipt creation, and replacement refusal in internal/hosthelper/enroll.go and cmd/codock-host-helper/main.go
+- [X] T137 [P] [US6] Implement helper installed-file ownership, mode, symlink, signer/package-record, protocol, and installation-identity verification in internal/hosthelper/trust_darwin.go and internal/hosthelper/trust_linux.go
+- [X] T138 [US6] Implement the fixed administrator enrollment command with displayed authority, local UID validation, approved 127/8 CIDR validation, atomic root receipt creation, and replacement refusal in internal/hosthelper/enroll.go and cmd/codock-host-helper/main.go
 - [X] T139 [P] [US6] Implement LaunchAgent, systemd user-service, and foreground fallback registration in internal/platform/darwin/service.go and internal/platform/linux/service.go
 - [ ] T140 [US6] Implement durable installation-wide setup and uninstall queues, environment-queue drain, maintenance locking, and atomic mutation-intake closure in internal/state/maintenance.go and internal/reconcile/maintenance.go
 - [ ] T141 [US6] Implement setup capability verification, private path initialization, trusted helper activation, explicit change preview, enrollment, service registration, and shared-resource reconciliation in internal/reconcile/setup.go
