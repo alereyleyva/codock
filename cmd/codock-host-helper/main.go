@@ -14,6 +14,8 @@ import (
 var (
 	installMode = string(hosthelper.InstallModeSourceDevelopment)
 	version     = "dev"
+	commit      = "unknown"
+	buildDate   = "unknown"
 )
 
 type commandOptions struct {

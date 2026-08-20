@@ -47,7 +47,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		defer client.Close()
 		return RunWithClient(ctx, args, stdout, stderr, client)
 	}
-	return run(ctx, args, stderr, app.RunDaemon)
+	return run(ctx, args, stdout, stderr, productionDaemonDependencies())
 }
 
 func invalidClientCommand(args []string) bool {

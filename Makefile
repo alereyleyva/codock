@@ -2,12 +2,15 @@ GO ?= go
 GOFLAGS ?=
 BIN_DIR ?= bin
 
-.PHONY: build test unit race integration e2e fuzz vuln fmt vet clean
+.PHONY: build install-development-macos test unit race integration e2e fuzz vuln fmt vet clean
 
 build:
 	mkdir -p $(BIN_DIR)
 	$(GO) build $(GOFLAGS) -o $(BIN_DIR)/codock ./cmd/codock
 	$(GO) build $(GOFLAGS) -o $(BIN_DIR)/codock-host-helper ./cmd/codock-host-helper
+
+install-development-macos:
+	./scripts/install-development-macos.sh
 
 test: unit
 

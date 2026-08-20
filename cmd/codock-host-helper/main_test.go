@@ -32,3 +32,9 @@ func TestRunDispatchesOnlyEnrollAndServe(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMetadataDefaultsAreDeterministic(t *testing.T) {
+	if version != "dev" || commit != "unknown" || buildDate != "unknown" || installMode != "source-development" {
+		t.Fatalf("build metadata = version:%q commit:%q date:%q mode:%q", version, commit, buildDate, installMode)
+	}
+}
