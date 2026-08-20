@@ -193,6 +193,30 @@ func (gateway *Gateway) Reconcile(ctx context.Context, routes []Route) error {
 	return nil
 }
 
+func (gateway *Gateway) Health(ctx context.Context) error {
+	if gateway == nil {
+		return errors.New("HTTP gateway is nil")
+	}
+	gateway.mu.Lock()
+	defer gateway.mu.Unlock()
+	if gateway.closed {
+		return errors.New("HTTP gateway is shut down")
+	}
+	request, err := stdhttp.NewRequestWithContext(ctx, stdhttp.MethodGet, "http://localhost/config/", nil)
+	if err != nil {
+		return err
+	}
+	response, err := gateway.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("probe private Caddy administration: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= stdhttp.StatusBadRequest {
+		return fmt.Errorf("private Caddy administration returned HTTP %d", response.StatusCode)
+	}
+	return nil
+}
+
 func (gateway *Gateway) Shutdown(ctx context.Context) error {
 	if gateway == nil {
 		return nil

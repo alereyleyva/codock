@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/reconcile"
 )
 
@@ -65,10 +66,11 @@ func TestSetupJSONWritesExactlyOneResultToStdoutAndNoPreviewText(t *testing.T) {
 }
 
 func TestSetupElevationAcceptsOnlyFixedHelperEnrollment(t *testing.T) {
-	helper := "/usr/libexec/codock-host-helper"
-	if runtime.GOOS == "darwin" {
-		helper = "/Library/PrivilegedHelperTools/com.codock.host-helper"
+	_, paths, err := hosthelper.DefaultRuntimeProfile(app.CurrentInstallMode())
+	if err != nil {
+		t.Fatal(err)
 	}
+	helper := paths.HelperPath
 	valid := reconcile.ElevationRequest{Executable: helper, Arguments: []string{
 		"enroll", "--installation", "installation-1", "--uid", "501", "--loopback-cidr", "127.80.0.0/16",
 	}}

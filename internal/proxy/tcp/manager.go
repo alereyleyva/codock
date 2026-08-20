@@ -106,6 +106,18 @@ func (manager *Manager) Close() error {
 	return nil
 }
 
+func (manager *Manager) Health(context.Context) error {
+	if manager == nil {
+		return ErrManagerClosed
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed {
+		return ErrManagerClosed
+	}
+	return nil
+}
+
 func (manager *Manager) run(id string, proxy *Proxy) {
 	defer manager.waitGroup.Done()
 	_ = proxy.serve()

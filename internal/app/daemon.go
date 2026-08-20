@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -95,9 +96,27 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	}); err != nil {
 		return fmt.Errorf("initialize installation state: %w", err)
 	}
+	authorizedUID := options.AuthorizedUID
+	if authorizedUID == 0 && os.Getuid() != 0 {
+		authorizedUID = os.Getuid()
+	}
 	hostRuntime := options.HostRuntime
 	if hostRuntime == nil {
-		hostRuntime = reconcile.NewUnavailableHostRuntime(nil)
+		mode := CurrentInstallMode()
+		if err := validateInstallMode(mode); err != nil {
+			return err
+		}
+		controller, err := reconcile.NewHostRuntimeController(reconcile.HostRuntimeControllerOptions{
+			InstallationID: installationID, AuthorizedUID: authorizedUID, InstallMode: mode,
+			GOOS: runtime.GOOS, FilesystemRoot: "/", RuntimeDir: paths.RuntimeDir, State: store,
+		})
+		if err != nil {
+			return fmt.Errorf("initialize host runtime controller: %w", err)
+		}
+		hostRuntime = controller
+	}
+	if closer, ok := hostRuntime.(interface{ Close() error }); ok {
+		defer func() { result = errors.Join(result, closer.Close()) }()
 	}
 	upRunner := options.UpRunner
 	if upRunner == nil {
@@ -114,26 +133,34 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	if err != nil {
 		return fmt.Errorf("initialize environment operations: %w", err)
 	}
-	var maintenance *daemon.MaintenanceService
-	if options.SetupRunner != nil || options.UninstallRunner != nil {
-		maintenance, err = daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
-			Context: ctx, Store: store, Setup: options.SetupRunner, Uninstall: options.UninstallRunner, Drain: operations.DrainEnvironmentQueues,
+	setupRunner := options.SetupRunner
+	if setupRunner == nil {
+		activator, ok := hostRuntime.(runtimeActivator)
+		if !ok {
+			activator = activeInjectedRuntime{}
+		}
+		setupRunner, err = newProductionSetupReconciler(productionSetupOptions{
+			InstallMode: CurrentInstallMode(), GOOS: runtime.GOOS, FilesystemRoot: "/",
+			InstallationID: installationID, AuthorizedUID: authorizedUID, LoopbackCIDR: "127.80.0.0/16",
+			Paths: paths, Runtime: activator,
 		})
 		if err != nil {
-			return fmt.Errorf("initialize setup operations: %w", err)
+			return fmt.Errorf("initialize production setup: %w", err)
 		}
-		defer maintenance.Close()
-		if err := operations.AttachMaintenance(maintenance); err != nil {
-			return fmt.Errorf("attach setup operations: %w", err)
-		}
+	}
+	maintenance, err := daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
+		Context: ctx, Store: store, Setup: setupRunner, Uninstall: options.UninstallRunner, Drain: operations.DrainEnvironmentQueues,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize setup operations: %w", err)
+	}
+	defer maintenance.Close()
+	if err := operations.AttachMaintenance(maintenance); err != nil {
+		return fmt.Errorf("attach setup operations: %w", err)
 	}
 	buildInfo := options.BuildInfo
 	if buildInfo.ProtocolMin == 0 {
 		buildInfo = CurrentBuildInfo()
-	}
-	authorizedUID := options.AuthorizedUID
-	if authorizedUID == 0 && os.Getuid() != 0 {
-		authorizedUID = os.Getuid()
 	}
 	server, err := daemon.NewServer(daemon.ServerOptions{
 		SocketPath:     paths.DaemonSocket,
@@ -187,9 +214,18 @@ func daemonDoctorRunner(paths platform.Paths, hostRuntime reconcile.HostRuntime,
 	if health, available := hostRuntime.(reconcile.HostHealth); available {
 		boundaries.Gateway = health.GatewayHealth
 		boundaries.TCP = health.TCPHealth
+		boundaries.HTTPPort = health.GatewayHealth
+	}
+	if health, available := hostRuntime.(interface{ HelperHealth(context.Context) error }); available {
+		boundaries.Helper = health.HelperHealth
 	}
 	return diagnostics.NewRunner(diagnostics.SystemChecks(boundaries)...)
 }
+
+type activeInjectedRuntime struct{}
+
+func (activeInjectedRuntime) Activate(context.Context) error { return nil }
+func (activeInjectedRuntime) IsActive() bool                 { return true }
 
 type daemonDockerEventSource struct{}
 

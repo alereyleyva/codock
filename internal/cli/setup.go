@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/logging"
 	"github.com/alereyleyva/codock/internal/reconcile"
 )
@@ -152,11 +153,11 @@ func authorizeSetupChange(ctx context.Context, request reconcile.ElevationReques
 }
 
 func validateElevationRequest(request reconcile.ElevationRequest) error {
-	expected := "/usr/libexec/codock-host-helper"
-	if runtime.GOOS == "darwin" {
-		expected = "/Library/PrivilegedHelperTools/com.codock.host-helper"
+	_, paths, err := hosthelper.DefaultRuntimeProfile(app.CurrentInstallMode())
+	if err != nil {
+		return err
 	}
-	if request.Executable != expected {
+	if request.Executable != paths.HelperPath {
 		return errors.New("setup elevation executable is not the fixed installed host helper")
 	}
 	if len(request.Arguments) != 7 || request.Arguments[0] != "enroll" {

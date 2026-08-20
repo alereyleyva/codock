@@ -27,3 +27,15 @@ func TestBuildInfoReturnsAValueCopy(t *testing.T) {
 		t.Fatal("CurrentBuildInfo returned mutable shared metadata")
 	}
 }
+
+func TestInstallModeDefaultsToSourceDevelopmentAndSupportsLdflags(t *testing.T) {
+	original := installMode
+	t.Cleanup(func() { installMode = original })
+	if got := CurrentInstallMode(); got != "source-development" {
+		t.Fatalf("CurrentInstallMode() = %q, want source-development", got)
+	}
+	installMode = "release"
+	if got := CurrentInstallMode(); got != "release" {
+		t.Fatalf("ldflags install mode = %q, want release", got)
+	}
+}

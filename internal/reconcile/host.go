@@ -122,6 +122,22 @@ func (host *ManagedHost) Hydrate(ctx context.Context, snapshots map[domain.ID][]
 	return nil
 }
 
+func (host *ManagedHost) ReconcileHydrated(ctx context.Context) error {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if err := host.initialize(ctx); err != nil {
+		return err
+	}
+	routes, err := host.httpRoutes()
+	if err != nil {
+		return err
+	}
+	if err := host.http.Reconcile(ctx, routes); err != nil {
+		return err
+	}
+	return host.reconcileTCP(ctx)
+}
+
 func (host *ManagedHost) ReconcileResolver(ctx context.Context, request Request, endpoints []domain.Endpoint) error {
 	host.mu.Lock()
 	defer host.mu.Unlock()

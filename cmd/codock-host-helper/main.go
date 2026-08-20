@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	installMode = string(hosthelper.InstallModeRelease)
+	installMode = string(hosthelper.InstallModeSourceDevelopment)
 	version     = "dev"
 )
 

@@ -1,6 +1,9 @@
 package app
 
-import "github.com/alereyleyva/codock/internal/daemon"
+import (
+	"github.com/alereyleyva/codock/internal/daemon"
+	"github.com/alereyleyva/codock/internal/hosthelper"
+)
 
 const (
 	ProtocolMin = 1
@@ -8,9 +11,10 @@ const (
 )
 
 var (
-	version   = "dev"
-	commit    = "unknown"
-	buildDate = "unknown"
+	version     = "dev"
+	commit      = "unknown"
+	buildDate   = "unknown"
+	installMode = string(hosthelper.InstallModeSourceDevelopment)
 )
 
 type BuildInfo = daemon.BuildInfo
@@ -23,4 +27,8 @@ func CurrentBuildInfo() BuildInfo {
 		ProtocolMin: ProtocolMin,
 		ProtocolMax: ProtocolMax,
 	}
+}
+
+func CurrentInstallMode() hosthelper.InstallMode {
+	return hosthelper.InstallMode(installMode)
 }

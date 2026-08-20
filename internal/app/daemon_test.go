@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/platform"
 	"github.com/alereyleyva/codock/internal/reconcile"
 	"github.com/alereyleyva/codock/internal/state"
@@ -61,8 +63,27 @@ func TestRunDaemonOwnsLifecycle(t *testing.T) {
 	if info := client.Info(); !strings.HasPrefix(info.InstallationID, "codock-") || info.DaemonVersion != "test" {
 		t.Fatalf("handshake info = %+v", info)
 	}
+	preview, err := client.PreviewSetup(context.Background())
+	if err != nil {
+		t.Fatalf("fresh daemon setup preview: %v", err)
+	}
+	_, helperPaths, err := hosthelper.DefaultRuntimeProfile(CurrentInstallMode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var elevation *reconcile.ElevationRequest
+	for _, change := range preview.Changes {
+		if change.Name == "host_helper" {
+			elevation = change.Elevation
+		}
+	}
+	if elevation == nil || elevation.Executable != helperPaths.HelperPath || strings.Join(elevation.Arguments, "|") != strings.Join([]string{
+		"enroll", "--installation", client.Info().InstallationID, "--uid", fmt.Sprint(os.Getuid()), "--loopback-cidr", "127.80.0.0/16",
+	}, "|") {
+		t.Fatalf("fresh daemon helper elevation = %#v", elevation)
+	}
 	var accepted daemon.OperationAcceptedResponse
-	err := client.Do(context.Background(), "POST", "/environments/up", daemon.UpRequest{}, &accepted)
+	err = client.Do(context.Background(), "POST", "/environments/up", daemon.UpRequest{}, &accepted)
 	var problem *domain.Problem
 	if !errors.As(err, &problem) || problem.Code != domain.ErrorCodeInvalidArgument {
 		t.Fatalf("environment handler error = %v, want invalid_argument", err)
@@ -145,6 +166,40 @@ func TestRunDaemonOwnsLifecycle(t *testing.T) {
 	}
 }
 
+func TestRunDaemonClosesInjectedHostRuntime(t *testing.T) {
+	paths := daemonTestPaths(tempDaemonRoot(t))
+	host := &closingHostRuntime{UnavailableHostRuntime: reconcile.NewUnavailableHostRuntime(nil)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- RunDaemon(ctx, DaemonOptions{Paths: paths, HostRuntime: host})
+	}()
+	client := dialDaemon(t, paths.DaemonSocket, done)
+	client.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunDaemon did not stop")
+	}
+	if host.closeCalls != 1 {
+		t.Fatalf("host runtime close calls = %d, want 1", host.closeCalls)
+	}
+}
+
+type closingHostRuntime struct {
+	*reconcile.UnavailableHostRuntime
+	closeCalls int
+}
+
+func (host *closingHostRuntime) Close() error {
+	host.closeCalls++
+	return nil
+}
+
 func tempDaemonRoot(t *testing.T) string {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cda-")
@@ -175,7 +230,7 @@ func dialDaemon(t *testing.T, socketPath string, done <-chan error) *daemon.Clie
 			SocketPath: socketPath,
 			UID:        os.Getuid(),
 			BuildInfo:  BuildInfo{Version: "test-client", ProtocolMin: 1, ProtocolMax: 1},
-			Timeout:    100 * time.Millisecond,
+			Timeout:    5 * time.Second,
 		})
 		if err == nil {
 			return client
