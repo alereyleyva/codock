@@ -43,6 +43,7 @@ type DaemonOptions struct {
 	UpRunner        daemon.UpRunner
 	DownRunner      daemon.DownRunner
 	HostRuntime     reconcile.HostRuntime
+	SetupRunner     daemon.SetupRunner
 }
 
 func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
@@ -111,6 +112,19 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	})
 	if err != nil {
 		return fmt.Errorf("initialize environment operations: %w", err)
+	}
+	var maintenance *daemon.MaintenanceService
+	if options.SetupRunner != nil {
+		maintenance, err = daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
+			Context: ctx, Store: store, Setup: options.SetupRunner, Drain: operations.DrainEnvironmentQueues,
+		})
+		if err != nil {
+			return fmt.Errorf("initialize setup operations: %w", err)
+		}
+		defer maintenance.Close()
+		if err := operations.AttachMaintenance(maintenance); err != nil {
+			return fmt.Errorf("attach setup operations: %w", err)
+		}
 	}
 	buildInfo := options.BuildInfo
 	if buildInfo.ProtocolMin == 0 {

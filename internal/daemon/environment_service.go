@@ -56,6 +56,7 @@ type OperationService struct {
 	retryPolicy    reconcile.RetryPolicy
 	resultMu       sync.Mutex
 	downResults    map[domain.ID]reconcile.DownResult
+	maintenance    *MaintenanceService
 }
 
 func NewOperationService(options OperationServiceOptions) (*OperationService, error) {
@@ -192,6 +193,12 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 	if err != nil {
 		return OperationResponse{}, err
 	}
+	if operation.Action == domain.OperationActionSetup {
+		if service.maintenance == nil {
+			return OperationResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
+		}
+		return service.maintenance.Operation(ctx, operationID)
+	}
 	if operation.EnvironmentID == "" && operation.Action == domain.OperationActionForget {
 		tombstone, err := service.store.EnvironmentTombstoneByOperation(ctx, operation.ID)
 		if err != nil {
@@ -253,6 +260,38 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 		response.Problem = operationProblem(operation.LastErrorCode, operation.LastErrorMessage, environment.ProjectSlug+"/"+environment.Name)
 	}
 	return response, nil
+}
+
+func (service *OperationService) AttachMaintenance(maintenance *MaintenanceService) error {
+	if service == nil || maintenance == nil {
+		return errors.New("operation and maintenance services are required")
+	}
+	if service.maintenance != nil {
+		return errors.New("maintenance service is already attached")
+	}
+	service.maintenance = maintenance
+	return nil
+}
+
+func (service *OperationService) PreviewSetup(ctx context.Context) (SetupPreviewResponse, error) {
+	if service == nil || service.maintenance == nil {
+		return SetupPreviewResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
+	}
+	return service.maintenance.PreviewSetup(ctx)
+}
+
+func (service *OperationService) SubmitSetup(ctx context.Context, request SetupRequest) (OperationAcceptedResponse, error) {
+	if service == nil || service.maintenance == nil {
+		return OperationAcceptedResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
+	}
+	return service.maintenance.SubmitSetup(ctx, request)
+}
+
+func (service *OperationService) DrainEnvironmentQueues(ctx context.Context) error {
+	if service == nil || service.workers == nil {
+		return errors.New("environment operation workers are unavailable")
+	}
+	return reconcile.DrainEnvironmentQueues(ctx, service.store, service.workers)
 }
 
 func (service *OperationService) processNext(ctx context.Context, environmentID domain.ID) (bool, error) {

@@ -20,11 +20,17 @@ type EnvironmentDownOperations interface {
 	SubmitDown(context.Context, DownRequest) (OperationAcceptedResponse, error)
 }
 
+type SetupOperations interface {
+	PreviewSetup(context.Context) (SetupPreviewResponse, error)
+	SubmitSetup(context.Context, SetupRequest) (OperationAcceptedResponse, error)
+}
+
 var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRunner) http.Handler {
 	router := http.NewServeMux()
 	registerQueryRoutes(router, operations)
+	registerSetupRoutes(router, operations)
 	if len(doctors) > 0 {
 		router.Handle("POST /v1/doctor", NewDoctorHandler(doctors[0]))
 		router.HandleFunc("/v1/doctor", wrongMethodHandler)
@@ -86,6 +92,40 @@ func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRu
 		writeJSON(response, http.StatusOK, operation)
 	})
 	return router
+}
+
+func registerSetupRoutes(router *http.ServeMux, operations EnvironmentOperations) {
+	router.HandleFunc("GET /v1/setup/preview", func(response http.ResponseWriter, request *http.Request) {
+		setup, ok := operations.(SetupOperations)
+		if !ok {
+			writeProblem(response, http.StatusServiceUnavailable, unavailableSetupProblem())
+			return
+		}
+		preview, err := setup.PreviewSetup(request.Context())
+		if err != nil {
+			writeOperationError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, preview)
+	})
+	router.HandleFunc("POST /v1/setup", func(response http.ResponseWriter, request *http.Request) {
+		setup, ok := operations.(SetupOperations)
+		if !ok {
+			writeProblem(response, http.StatusServiceUnavailable, unavailableSetupProblem())
+			return
+		}
+		var setupRequest SetupRequest
+		if err := DecodeStrict(request.Body, &setupRequest); err != nil || strings.TrimSpace(setupRequest.RequestID) == "" {
+			writeProblem(response, http.StatusBadRequest, domain.NewProblem(domain.ErrorCodeInvalidArgument, "The setup request is invalid.", "request_body", "Retry setup with a new request ID.", nil))
+			return
+		}
+		accepted, err := setup.SubmitSetup(request.Context(), setupRequest)
+		if err != nil {
+			writeOperationError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusAccepted, accepted)
+	})
 }
 
 func validateDownRequest(request DownRequest) error {
@@ -153,4 +193,8 @@ func invalidDownProblem() *domain.Problem {
 
 func unavailableOperationsProblem() *domain.Problem {
 	return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Environment operations are unavailable.", "daemon", "Restart the Codock daemon and retry the command.", nil)
+}
+
+func unavailableSetupProblem() *domain.Problem {
+	return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
 }

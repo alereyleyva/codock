@@ -24,6 +24,22 @@ func (client *Client) SubmitDown(ctx context.Context, request DownRequest) (Oper
 	return accepted, nil
 }
 
+func (client *Client) PreviewSetup(ctx context.Context) (SetupPreviewResponse, error) {
+	var preview SetupPreviewResponse
+	if err := client.Do(ctx, http.MethodGet, "/setup/preview", nil, &preview); err != nil {
+		return SetupPreviewResponse{}, err
+	}
+	return preview, nil
+}
+
+func (client *Client) SubmitSetup(ctx context.Context, request SetupRequest) (OperationAcceptedResponse, error) {
+	var accepted OperationAcceptedResponse
+	if err := client.Do(ctx, http.MethodPost, "/setup", request, &accepted); err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	return accepted, nil
+}
+
 func (client *Client) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
 	if strings.TrimSpace(operationID) == "" || strings.Contains(operationID, "/") {
 		return OperationResponse{}, errors.New("operation ID is invalid")

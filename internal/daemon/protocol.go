@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/reconcile"
 )
 
 const MaxRequestBodyBytes int64 = 64 * 1024
@@ -52,6 +53,29 @@ type RequestIDRequest struct {
 	RequestID string `json:"request_id"`
 }
 
+type SetupRequest struct {
+	RequestID string `json:"request_id"`
+}
+
+type SetupPreviewChange struct {
+	Name        string                      `json:"name"`
+	Description string                      `json:"description"`
+	Privileged  bool                        `json:"privileged"`
+	Status      reconcile.SetupChangeStatus `json:"status"`
+	Elevation   *reconcile.ElevationRequest `json:"elevation,omitempty"`
+}
+
+type SetupPreviewResponse struct {
+	Checks  []reconcile.SetupCheck `json:"checks"`
+	Changes []SetupPreviewChange   `json:"changes"`
+}
+
+type SetupResponse struct {
+	Status  reconcile.SetupStatus   `json:"status"`
+	Checks  []reconcile.SetupCheck  `json:"checks"`
+	Changes []reconcile.SetupChange `json:"changes"`
+}
+
 type ReconcileRequest struct {
 	RequestID     string `json:"request_id"`
 	EnvironmentID string `json:"environment_id,omitempty"`
@@ -86,6 +110,7 @@ type OperationResult struct {
 	RemovedResources    []string                 `json:"removed_resources"`
 	AllocationsRetained bool                     `json:"allocations_retained"`
 	Forgotten           bool                     `json:"forgotten"`
+	Setup               *SetupResponse           `json:"setup,omitempty"`
 }
 
 type EndpointResponse struct {

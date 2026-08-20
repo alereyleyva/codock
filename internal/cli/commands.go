@@ -37,6 +37,20 @@ type DoctorCommand struct {
 	JSON bool
 }
 
+type SetupCommand struct {
+	JSON bool
+}
+
+func ParseSetupCommand(args []string) (SetupCommand, error) {
+	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	jsonOutput := flags.Bool("json", false, "write JSON output")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return SetupCommand{}, errors.New("invalid setup arguments")
+	}
+	return SetupCommand{JSON: *jsonOutput}, nil
+}
+
 func ParseUpCommand(args []string) (UpCommand, error) {
 	flags := flag.NewFlagSet("up", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
