@@ -75,13 +75,16 @@ func TestHostHelperSpikePackageTrustAndAdministratorEnrollment(t *testing.T) {
 	receiptRoot := t.TempDir()
 	options := hosthelper.EnrollmentOptions{
 		ReceiptRoot: receiptRoot,
+		ReceiptPath: filepath.Join(receiptRoot, "receipts.json"),
 		HelperPath:  paths.Helper,
+		ServicePath: paths.Service,
 		Authority:   "administrator authority limited to the Codock host API",
 		Output:      &bytes.Buffer{},
 		LookupAccount: func(uid int) (hosthelper.LocalAccount, error) {
 			return hosthelper.LocalAccount{UID: uid, Username: "integration-user", Local: true}, nil
 		},
 		EffectiveUID: func() int { return 1000 },
+		OwnerUID:     func(string, os.FileInfo) (int, error) { return 0, nil },
 	}
 	activationCalls := 0
 	options.ActivateService = func() error {

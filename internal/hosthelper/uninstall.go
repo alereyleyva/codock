@@ -222,6 +222,10 @@ func uninstallServiceArtifact(receipt artifactReceipt) (bool, *UninstallConflict
 	if digestBytes(contents) != receipt.ContentDigest {
 		return false, artifactConflict(receipt.Path), nil
 	}
+	current, err := os.Lstat(receipt.Path)
+	if err != nil || !os.SameFile(info, current) {
+		return false, artifactConflict(receipt.Path), nil
+	}
 	if err := os.Remove(receipt.Path); err != nil {
 		return false, nil, err
 	}

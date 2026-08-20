@@ -30,12 +30,24 @@ func TestServeHostHelperRunsTempRootWithInjectedSystemOperations(t *testing.T) {
 	if err := os.WriteFile(paths.HostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for path, mode := range map[string]os.FileMode{paths.HelperPath: 0o755, paths.ServicePath: 0o644} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(filepath.Base(path)+"\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := hosthelper.Enroll([]string{"--installation", "app-runtime", "--uid", "501", "--loopback-cidr", "127.80.0.0/16"}, hosthelper.EnrollmentOptions{
-		ReceiptRoot: paths.StateParent, HelperPath: paths.HelperPath, Authority: "app test", Output: &bytes.Buffer{},
+		ReceiptRoot: paths.StateParent, ReceiptPath: paths.ReceiptPath, HelperPath: paths.HelperPath, ServicePath: paths.ServicePath, Authority: "app test", Output: &bytes.Buffer{},
 		LookupAccount: func(uid int) (hosthelper.LocalAccount, error) {
 			return hosthelper.LocalAccount{UID: uid, Username: "alice", Local: true}, nil
 		},
 		EffectiveUID: func() int { return 0 },
+		OwnerUID:     func(string, os.FileInfo) (int, error) { return 0, nil },
 	}); err != nil {
 		t.Fatal(err)
 	}

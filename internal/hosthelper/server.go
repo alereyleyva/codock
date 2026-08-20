@@ -29,6 +29,7 @@ type ServerOptions struct {
 	ErrorLog       *log.Logger
 	HelperVersion  string
 	InstallMode    InstallMode
+	FinalCleanup   func() error
 }
 
 type Server struct {
@@ -44,6 +45,7 @@ type Server struct {
 	terminating   bool
 	terminated    chan struct{}
 	terminateOnce sync.Once
+	finalCleanup  func() error
 }
 
 type peerIdentity struct {
@@ -73,7 +75,7 @@ func NewServer(options ServerOptions) (*Server, error) {
 		_ = listener.Close()
 		return nil, err
 	}
-	server := &Server{listener: listener, socketPath: options.SocketPath, terminated: make(chan struct{})}
+	server := &Server{listener: listener, socketPath: options.SocketPath, terminated: make(chan struct{}), finalCleanup: options.FinalCleanup}
 	server.hosts = hostsManager{path: options.HostsPath, installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
 	server.loopback = loopbackManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store, adapter: newLoopbackAdapter(runner)}
 	server.listeners = listenerManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
@@ -171,21 +173,37 @@ func (server *Server) uninstallInstallation(response http.ResponseWriter, reques
 	}
 	options := server.uninstall
 	options.Generation = typedRequest.Generation
-	result, err := Uninstall(request.Context(), options)
-	if err == nil && result.ReceiptRemoved {
+	options.BeforeReceiptRemoval = func() {
 		server.terminating = true
 		_ = server.listener.Close()
+	}
+	result, err := Uninstall(request.Context(), options)
+	if err == nil && result.ReceiptRemoved {
+		if !server.terminating {
+			server.terminating = true
+			_ = server.listener.Close()
+		}
 	}
 	server.mu.Unlock()
 	if err != nil {
 		writeServerError(response, err)
+		if serverIsTerminating(server) {
+			_ = http.NewResponseController(response).Flush()
+			go server.finishTermination(false)
+		}
 		return
 	}
 	writeJSON(response, http.StatusOK, result)
 	if result.ReceiptRemoved {
-		_ = http.NewResponseController(response).Flush()
-		go server.finishTermination()
+		flushErr := http.NewResponseController(response).Flush()
+		go server.finishTermination(flushErr == nil)
 	}
+}
+
+func serverIsTerminating(server *Server) bool {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	return server.terminating
 }
 
 func (server *Server) Serve() error {
@@ -200,12 +218,17 @@ func (server *Server) Serve() error {
 	return err
 }
 
-func (server *Server) finishTermination() {
+func (server *Server) finishTermination(runFinalCleanup bool) {
 	server.terminateOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = server.httpServer.Shutdown(ctx)
 		cancel()
 		_ = os.Remove(server.socketPath)
+		if runFinalCleanup && server.finalCleanup != nil {
+			if err := server.finalCleanup(); err != nil {
+				server.errorLog.Printf("host-helper final cleanup failed: %v", err)
+			}
+		}
 		close(server.terminated)
 	})
 }

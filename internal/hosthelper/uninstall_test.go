@@ -74,6 +74,72 @@ func TestServerStopsAuthorizationAndTerminatesAfterUninstallResponse(t *testing.
 	}
 }
 
+func TestServerFlushesUninstallResponseAndClosesSocketBeforeFinalCleanup(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "ch-final-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	socketPath := filepath.Join(root, "helper.sock")
+	hostsPath := filepath.Join(root, "hosts")
+	receiptPath := filepath.Join(root, "receipts.json")
+	enrollmentPath := filepath.Join(root, EnrollmentReceiptFilename)
+	installationID := "installation-1"
+	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeUninstallReceipt(t, receiptPath, receiptState{InstallationID: installationID, AuthorizedUID: os.Getuid(), LoopbackCIDR: "127.80.0.0/16"})
+	writeEnrollmentForUninstall(t, enrollmentPath, installationID)
+	finalizing := make(chan error, 1)
+	release := make(chan struct{})
+	server, err := NewServer(ServerOptions{
+		SocketPath: socketPath, HostsPath: hostsPath, ReceiptPath: receiptPath,
+		InstallationID: installationID, AuthorizedUID: os.Getuid(), LoopbackCIDR: netip.MustParsePrefix("127.80.0.0/16"),
+		FinalCleanup: func() error {
+			_, statErr := os.Lstat(socketPath)
+			finalizing <- statErr
+			<-release
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve() }()
+	client, err := Dial(context.Background(), ClientOptions{
+		SocketPath: socketPath, InstallationID: installationID, EnrolledUID: os.Getuid(),
+		OwnerUID: func(path string, _ os.FileInfo) (int, error) {
+			if path == socketPath {
+				return os.Getuid(), nil
+			}
+			return 0, nil
+		},
+		PeerUID: func(net.Conn) (int, error) { return 0, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Uninstall(context.Background(), 1)
+	if err != nil || !result.ReceiptRemoved {
+		t.Fatalf("Uninstall() = %#v, %v", result, err)
+	}
+	select {
+	case statErr := <-finalizing:
+		if !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("socket existed when final cleanup started: %v", statErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("final cleanup did not start after the response")
+	}
+	close(release)
+	select {
+	case <-served:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not finish final cleanup")
+	}
+}
+
 func TestUninstallRemovesOnlyReceiptVerifiedArtifactsAndReceiptLast(t *testing.T) {
 	root := t.TempDir()
 	hostsPath := filepath.Join(root, "hosts")

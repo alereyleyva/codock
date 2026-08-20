@@ -37,14 +37,18 @@ type EnrollmentPreview struct {
 }
 
 type EnrollmentOptions struct {
-	ReceiptRoot     string
-	HelperPath      string
-	Authority       string
-	Output          io.Writer
-	LookupAccount   func(int) (LocalAccount, error)
-	EffectiveUID    func() int
-	Approve         func(EnrollmentPreview) error
-	ActivateService func() error
+	ReceiptRoot                string
+	ReceiptPath                string
+	HelperPath                 string
+	ServicePath                string
+	Authority                  string
+	Output                     io.Writer
+	LookupAccount              func(int) (LocalAccount, error)
+	EffectiveUID               func() int
+	OwnerUID                   func(string, os.FileInfo) (int, error)
+	Approve                    func(EnrollmentPreview) error
+	BeforeArtifactRegistration func() error
+	ActivateService            func() error
 }
 
 type EnrollmentReceipt struct {
@@ -66,8 +70,13 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 	if !filepath.IsAbs(options.ReceiptRoot) || filepath.Clean(options.ReceiptRoot) != options.ReceiptRoot {
 		return errors.New("host-helper receipt root must be clean and absolute")
 	}
-	if !filepath.IsAbs(options.HelperPath) || filepath.Clean(options.HelperPath) != options.HelperPath {
-		return errors.New("host-helper path must be clean and absolute")
+	for name, path := range map[string]string{"helper": options.HelperPath, "service": options.ServicePath, "receipt": options.ReceiptPath} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return fmt.Errorf("host-helper %s path must be clean and absolute", name)
+		}
+	}
+	if options.ReceiptPath != filepath.Join(options.ReceiptRoot, "receipts.json") {
+		return errors.New("host-helper artifact receipt must use the fixed root receipt store")
 	}
 	rootInfo, err := os.Lstat(options.ReceiptRoot)
 	if err != nil {
@@ -75,6 +84,13 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 	}
 	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return errors.New("host-helper receipt root must be a directory and not a symbolic link")
+	}
+	if err := validateSecureDirectory(options.ReceiptRoot, options.OwnerUID); err != nil {
+		return fmt.Errorf("validate host-helper receipt root: %w", err)
+	}
+	artifacts, err := inspectEnrollmentArtifacts(options)
+	if err != nil {
+		return err
 	}
 
 	values, err := parseEnrollmentArguments(arguments)
@@ -128,11 +144,9 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 		if readErr != nil || existing != receipt {
 			return ErrAlreadyEnrolled
 		}
-		return activateEnrolledService(options.ActivateService)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect host-helper enrollment: %w", err)
-	}
-	if err := createEnrollmentReceipt(receiptPath, receipt); err != nil {
+	} else if err := createEnrollmentReceipt(receiptPath, receipt); err != nil {
 		if !errors.Is(err, ErrAlreadyEnrolled) {
 			return err
 		}
@@ -141,7 +155,62 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 			return ErrAlreadyEnrolled
 		}
 	}
+	if options.BeforeArtifactRegistration != nil {
+		if err := options.BeforeArtifactRegistration(); err != nil {
+			return fmt.Errorf("register host-helper service artifacts: %w", err)
+		}
+	}
+	if err := registerEnrollmentArtifacts(options, receipt, artifacts); err != nil {
+		return err
+	}
 	return activateEnrolledService(options.ActivateService)
+}
+
+func inspectEnrollmentArtifacts(options EnrollmentOptions) ([]artifactReceipt, error) {
+	paths := []struct {
+		path string
+		mode os.FileMode
+	}{
+		{path: options.HelperPath, mode: 0o755},
+		{path: options.ServicePath, mode: 0o644},
+	}
+	artifacts := make([]artifactReceipt, 0, len(paths))
+	for _, expected := range paths {
+		info, err := os.Lstat(expected.path)
+		if err != nil {
+			return nil, fmt.Errorf("inspect host-helper service artifact %s: %w", expected.path, err)
+		}
+		owner, ownerErr := pathOwnerUID(expected.path, info, options.OwnerUID)
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != expected.mode || ownerErr != nil || owner != 0 {
+			return nil, fmt.Errorf("host-helper service artifact %s must be a root-owned regular %04o file and not a symbolic link", expected.path, expected.mode)
+		}
+		contents, err := os.ReadFile(expected.path)
+		if err != nil {
+			return nil, fmt.Errorf("read host-helper service artifact %s: %w", expected.path, err)
+		}
+		current, err := os.Lstat(expected.path)
+		if err != nil || !os.SameFile(info, current) {
+			return nil, fmt.Errorf("host-helper service artifact %s changed during enrollment", expected.path)
+		}
+		artifacts = append(artifacts, artifactReceipt{Path: expected.path, ContentDigest: digestBytes(contents)})
+	}
+	return artifacts, nil
+}
+
+func registerEnrollmentArtifacts(options EnrollmentOptions, receipt EnrollmentReceipt, artifacts []artifactReceipt) error {
+	prefix, err := netip.ParsePrefix(receipt.LoopbackCIDR)
+	if err != nil {
+		return err
+	}
+	store, err := openReceiptStore(options.ReceiptPath, receipt.InstallationID, receipt.AuthorizedUID, prefix)
+	if err != nil {
+		return fmt.Errorf("open host-helper artifact receipt store: %w", err)
+	}
+	store.state.ServiceArtifacts = append([]artifactReceipt(nil), artifacts...)
+	if err := store.save(); err != nil {
+		return fmt.Errorf("register host-helper service artifacts: %w", err)
+	}
+	return nil
 }
 
 func activateEnrolledService(activate func() error) error {
@@ -295,7 +364,9 @@ func defaultEnrollmentOptionsForMode(output io.Writer, mode InstallMode) (Enroll
 	}
 	return EnrollmentOptions{
 		ReceiptRoot: paths.StateParent,
+		ReceiptPath: paths.ReceiptPath,
 		HelperPath:  paths.HelperPath,
+		ServicePath: paths.ServicePath,
 		Authority:   "administrator authority limited to Codock hosts, loopback, and listener operations",
 		Output:      output,
 		LookupAccount: func(uid int) (LocalAccount, error) {

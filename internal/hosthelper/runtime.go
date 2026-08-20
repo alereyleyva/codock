@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -53,6 +54,7 @@ type ServeRuntimeOptions struct {
 	OwnerUID      func(string, os.FileInfo) (int, error)
 	Chown         func(string, int, int) error
 	NewServer     func(ServerOptions) (*Server, error)
+	StartCommand  func(string, ...string) error
 }
 
 func LoadRuntimeProfile(options RuntimeProfileOptions) (RuntimeProfile, RuntimePaths, error) {
@@ -154,6 +156,9 @@ func ServeRuntime(ctx context.Context, options ServeRuntimeOptions) error {
 		LoopbackCIDR:   prefix,
 		HelperVersion:  options.HelperVersion,
 		InstallMode:    options.Profile.InstallMode,
+		FinalCleanup: func() error {
+			return finalizeFixedRuntime(options.Profile, options.Paths, options.StartCommand)
+		},
 	})
 	if err != nil {
 		return err
@@ -240,7 +245,55 @@ func validateRuntimeEnrollment(options ServeRuntimeOptions) (EnrollmentReceipt, 
 	if receipt.ProtocolVersion != ProtocolVersion {
 		return EnrollmentReceipt{}, errors.New("host-helper enrollment receipt protocol is unsupported")
 	}
+	prefix, err := netip.ParsePrefix(receipt.LoopbackCIDR)
+	if err != nil {
+		return EnrollmentReceipt{}, err
+	}
+	state, err := readRuntimeReceiptState(options.Paths.ReceiptPath, options.OwnerUID, prefix)
+	if err != nil {
+		return EnrollmentReceipt{}, err
+	}
+	if state.InstallationID != receipt.InstallationID || state.AuthorizedUID != receipt.AuthorizedUID || state.LoopbackCIDR != receipt.LoopbackCIDR {
+		return EnrollmentReceipt{}, errors.New("host-helper artifact receipts do not match enrollment identity")
+	}
+	expectedArtifacts, err := inspectEnrollmentArtifacts(EnrollmentOptions{
+		HelperPath: options.Paths.HelperPath, ServicePath: options.Paths.ServicePath, OwnerUID: options.OwnerUID,
+	})
+	if err != nil {
+		return EnrollmentReceipt{}, err
+	}
+	if len(state.ServiceArtifacts) != len(expectedArtifacts) {
+		return EnrollmentReceipt{}, errors.New("host-helper artifact receipts are incomplete")
+	}
+	for index := range expectedArtifacts {
+		if state.ServiceArtifacts[index] != expectedArtifacts[index] {
+			return EnrollmentReceipt{}, errors.New("host-helper service artifact does not match its enrollment receipt")
+		}
+	}
 	return receipt, nil
+}
+
+func readRuntimeReceiptState(path string, ownerUID func(string, os.FileInfo) (int, error), loopbackCIDR netip.Prefix) (receiptState, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return receiptState{}, fmt.Errorf("inspect host-helper artifact receipts: %w", err)
+	}
+	owner, ownerErr := pathOwnerUID(path, info, ownerUID)
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || ownerErr != nil || owner != 0 {
+		return receiptState{}, errors.New("host-helper artifact receipts must be a root-owned regular 0600 file and not a symbolic link")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return receiptState{}, err
+	}
+	var state receiptState
+	if err := decodeStrictBytes(data, &state); err != nil {
+		return receiptState{}, fmt.Errorf("decode host-helper artifact receipts: %w", err)
+	}
+	if err := validateReceiptState(state, loopbackCIDR); err != nil {
+		return receiptState{}, fmt.Errorf("validate host-helper artifact receipts: %w", err)
+	}
+	return state, nil
 }
 
 func prepareRuntimeParent(options ServeRuntimeOptions) error {
@@ -318,4 +371,34 @@ func pathOwnerUID(path string, info os.FileInfo, injected func(string, os.FileIn
 
 func DefaultRuntimeProfile(mode InstallMode) (RuntimeProfile, RuntimePaths, error) {
 	return LoadRuntimeProfile(RuntimeProfileOptions{GOOS: runtime.GOOS, InstallMode: mode, FilesystemRoot: "/"})
+}
+
+func finalizeFixedRuntime(profile RuntimeProfile, paths RuntimePaths, startCommand func(string, ...string) error) error {
+	expectedProfile, expectedPaths, err := LoadRuntimeProfile(RuntimeProfileOptions{GOOS: profile.GOOS, InstallMode: profile.InstallMode, FilesystemRoot: paths.FilesystemRoot})
+	if err != nil || expectedProfile != profile || expectedPaths != paths {
+		return errors.New("host-helper final cleanup paths do not match the fixed profile")
+	}
+	var cleanupErrors []error
+	for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove empty host-helper runtime parent %s: %w", path, err))
+		}
+	}
+	if startCommand == nil {
+		startCommand = startDetachedCommand
+	}
+	if profile.GOOS == "darwin" {
+		cleanupErrors = append(cleanupErrors, startCommand("/bin/launchctl", "bootout", "system/"+profile.Namespace))
+	} else {
+		cleanupErrors = append(cleanupErrors, startCommand("/usr/bin/systemctl", "disable", "--now", filepath.Base(paths.ServicePath)))
+	}
+	return errors.Join(cleanupErrors...)
+}
+
+func startDetachedCommand(name string, arguments ...string) error {
+	command := exec.Command(name, arguments...)
+	if err := command.Start(); err != nil {
+		return err
+	}
+	return command.Process.Release()
 }

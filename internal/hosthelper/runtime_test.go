@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -104,6 +105,93 @@ func TestServeRuntimeValidatesEnrollmentAndRuntimeOwnership(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("ServeRuntime() accepted a non-root-owned receipt parent")
+	}
+}
+
+func TestServeRuntimeRejectsModifiedRegisteredArtifactWithoutRefreshingReceipt(t *testing.T) {
+	profile, paths := runtimeFixture(t, InstallModeSourceDevelopment)
+	writeRuntimeEnrollment(t, paths, 501)
+	original, err := os.ReadFile(paths.ReceiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEnrollmentArtifact(t, paths.HelperPath, []byte("modified helper\n"), 0o755)
+	err = ServeRuntime(context.Background(), ServeRuntimeOptions{
+		Profile: profile, Paths: paths, EffectiveUID: func() int { return 0 }, OwnerUID: simulatedRuntimeOwner(paths, 501),
+	})
+	if err == nil {
+		t.Fatal("ServeRuntime() accepted a modified registered helper")
+	}
+	after, readErr := os.ReadFile(paths.ReceiptPath)
+	if readErr != nil || string(after) != string(original) {
+		t.Fatalf("runtime startup refreshed the artifact receipt: %v", readErr)
+	}
+}
+
+func TestFinalizeFixedRuntimeUsesExactProfileCommandsAndRemovesOnlyEmptyParents(t *testing.T) {
+	tests := []struct {
+		goos string
+		name string
+		args []string
+	}{
+		{goos: "darwin", name: "/bin/launchctl", args: []string{"bootout", "system/com.codock.host-helper.source"}},
+		{goos: "linux", name: "/usr/bin/systemctl", args: []string{"disable", "--now", "codock-host-helper-source.service"}},
+	}
+	for _, test := range tests {
+		t.Run(test.goos, func(t *testing.T) {
+			root := t.TempDir()
+			profile, paths, err := LoadRuntimeProfile(RuntimeProfileOptions{GOOS: test.goos, InstallMode: InstallModeSourceDevelopment, FilesystemRoot: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+				if err := os.MkdirAll(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var command string
+			var arguments []string
+			err = finalizeFixedRuntime(profile, paths, func(name string, args ...string) error {
+				command = name
+				arguments = append([]string(nil), args...)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if command != test.name || !reflect.DeepEqual(arguments, test.args) {
+				t.Fatalf("command = %q %v", command, arguments)
+			}
+			for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("empty parent remains at %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFinalizeFixedRuntimePreservesNonemptyParents(t *testing.T) {
+	root := t.TempDir()
+	profile, paths, err := LoadRuntimeProfile(RuntimeProfileOptions{GOOS: "linux", InstallMode: InstallModeSourceDevelopment, FilesystemRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "preserve"), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := finalizeFixedRuntime(profile, paths, func(string, ...string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+		if _, err := os.Stat(filepath.Join(path, "preserve")); err != nil {
+			t.Fatalf("nonempty parent changed at %s: %v", path, err)
+		}
 	}
 }
 
@@ -207,6 +295,14 @@ func runtimeFixture(t *testing.T, mode InstallMode) (RuntimeProfile, RuntimePath
 	if err := os.WriteFile(paths.HostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for path, mode := range map[string]os.FileMode{paths.HelperPath: 0o755, paths.ServicePath: 0o644} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(filepath.Base(path)+"\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return profile, paths
 }
 
@@ -216,6 +312,23 @@ func writeRuntimeEnrollment(t *testing.T, paths RuntimePaths, uid int) {
 	if err := createEnrollmentReceipt(paths.EnrollmentReceiptPath, receipt); err != nil {
 		t.Fatal(err)
 	}
+	state := receiptState{
+		InstallationID: "runtime-test", AuthorizedUID: uid, LoopbackCIDR: "127.80.0.0/16",
+		ServiceArtifacts: []artifactReceipt{
+			{Path: paths.HelperPath, ContentDigest: digestFileForTest(t, paths.HelperPath)},
+			{Path: paths.ServicePath, ContentDigest: digestFileForTest(t, paths.ServicePath)},
+		},
+	}
+	writeUninstallReceipt(t, paths.ReceiptPath, state)
+}
+
+func digestFileForTest(t *testing.T, path string) string {
+	t.Helper()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digestBytes(contents)
 }
 
 func simulatedRuntimeOwner(paths RuntimePaths, enrolledUID int) func(string, os.FileInfo) (int, error) {

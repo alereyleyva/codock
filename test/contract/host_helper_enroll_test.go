@@ -114,7 +114,7 @@ func TestHostHelperEnrollmentBootstrapContract(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
-			err := hosthelper.Enroll(test.args, enrollmentOptions(root, io.Discard, nil))
+			err := hosthelper.Enroll(test.args, enrollmentOptions(t, root, io.Discard, nil))
 			if err == nil {
 				t.Fatal("Enroll() error = nil")
 			}
@@ -129,7 +129,7 @@ func TestHostHelperEnrollmentDisplaysAuthorityAndCreatesAtomicReceipt(t *testing
 	root := t.TempDir()
 	var output bytes.Buffer
 	approvedAfterPreview := false
-	options := enrollmentOptions(root, &output, func(preview hosthelper.EnrollmentPreview) error {
+	options := enrollmentOptions(t, root, &output, func(preview hosthelper.EnrollmentPreview) error {
 		approvedAfterPreview = strings.Contains(output.String(), preview.Authority)
 		return nil
 	})
@@ -173,7 +173,7 @@ func TestHostHelperEnrollmentDisplaysAuthorityAndCreatesAtomicReceipt(t *testing
 
 func TestHostHelperEnrollmentMakesExactConcurrentRepeatsIdempotent(t *testing.T) {
 	root := t.TempDir()
-	options := enrollmentOptions(root, io.Discard, nil)
+	options := enrollmentOptions(t, root, io.Discard, nil)
 	args := enrollmentArgs(helperInstallationID, "501", "127.80.0.0/16")
 	start := make(chan struct{})
 	errorsByAttempt := make(chan error, 2)
@@ -258,10 +258,22 @@ func installedTrustFixture(t *testing.T) hosthelper.InstalledTrustOptions {
 	return options
 }
 
-func enrollmentOptions(root string, output io.Writer, approve func(hosthelper.EnrollmentPreview) error) hosthelper.EnrollmentOptions {
+func enrollmentOptions(t *testing.T, root string, output io.Writer, approve func(hosthelper.EnrollmentPreview) error) hosthelper.EnrollmentOptions {
+	t.Helper()
+	helperPath := filepath.Join(root, "codock-host-helper")
+	servicePath := filepath.Join(root, "codock-host-helper.service")
+	for path, mode := range map[string]os.FileMode{helperPath: 0o755, servicePath: 0o644} {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			if err := os.WriteFile(path, []byte(filepath.Base(path)+"\n"), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	return hosthelper.EnrollmentOptions{
 		ReceiptRoot: root,
-		HelperPath:  "/trusted/codock-host-helper",
+		ReceiptPath: filepath.Join(root, "receipts.json"),
+		HelperPath:  helperPath,
+		ServicePath: servicePath,
 		Authority:   "root authority limited to Codock host operations",
 		Output:      output,
 		LookupAccount: func(uid int) (hosthelper.LocalAccount, error) {
@@ -271,6 +283,7 @@ func enrollmentOptions(root string, output io.Writer, approve func(hosthelper.En
 			return hosthelper.LocalAccount{UID: 501, Username: "alice", Local: true}, nil
 		},
 		EffectiveUID: func() int { return 0 },
+		OwnerUID:     func(string, os.FileInfo) (int, error) { return 0, nil },
 		Approve:      approve,
 	}
 }
