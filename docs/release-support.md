@@ -36,7 +36,7 @@ Do not treat the cross-compiled binaries as validated packages.
 | Ubuntu 26.04 LTS | amd64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
 | Ubuntu 26.04 LTS | arm64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
 | Ubuntu 24.04 LTS | amd64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
-| Ubuntu 24.04 LTS | arm64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
+| Ubuntu 24.04 LTS | arm64 | Docker Engine | 29.1.3 | 2.40.3 | Source-development install passed; Debian package assembly and validation pending | Partial |
 | Ubuntu 22.04 LTS | amd64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
 | Ubuntu 22.04 LTS | arm64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
 | Debian 13 | amd64 | Docker Engine | Pending | Pending | Debian package: recipe and validation pending | Pending |
@@ -48,8 +48,10 @@ Do not treat the cross-compiled binaries as validated packages.
 | Arch Linux rolling | amd64 | Docker Engine | Pending | Pending | Arch package and validation snapshot: pending | Pending |
 | Arch Linux rolling | arm64 | Docker Engine | Pending | Pending | Arch package and validation snapshot: pending | Pending |
 
-The first row used real Docker and Compose resources, but host networking was injected for the full data path.
-The signed helper, privileged port 80 listener, helper-managed loopback aliases, physical-LAN isolation, Docker restart, and package lifecycle remain unvalidated.
+The macOS OrbStack row used real Docker and Compose resources, but host networking was injected for the full data path.
+The Ubuntu 24.04 arm64 row used the real source-development helper, port 80 listener, loopback addresses, systemd services, restart recovery, and uninstall path.
+It did not use a release package or rootless Docker.
+Physical-LAN isolation, Docker restart, macOS helper operation, and package lifecycle remain unvalidated.
 See the [runtime evidence](../specs/001-codock-local-orchestration/runtime-validation.md) for test scope and failures.
 
 ## Build artifacts

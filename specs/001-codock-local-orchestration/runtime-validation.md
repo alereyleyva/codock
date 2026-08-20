@@ -10,8 +10,8 @@
 
 **Docker Compose**: 5.1.2
 
-This validation covers the Docker and host-network assumptions that can be exercised on the current machine.
-It does not establish Docker Desktop or native Linux support.
+This validation covers the Docker and host-network assumptions exercised on the current machine and the native OrbStack Linux VM recorded below.
+It does not establish Docker Desktop, rootless Docker, or packaged release support.
 
 ## Release Matrix
 
@@ -21,7 +21,7 @@ It does not establish Docker Desktop or native Linux support.
 | macOS | amd64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
 | macOS | arm64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
 | Linux | amd64 | Native and rootless | Pending | Pending | Not run | Dedicated release host required |
-| Linux | arm64 | Native and rootless | Pending | Pending | Not run | Dedicated release host required |
+| Linux | arm64 | Native rootful | 29.1.3 | 2.40.3 | Partial | Ubuntu 24.04 source-development install passed the helper-backed data path, recovery, uninstall, and escape hatch |
 
 ## Results
 
@@ -641,7 +641,48 @@ go test -tags=integration ./test/integration \
 
 The current-host quickstart inventory is complete: each item has a PASS, FAIL, or BLOCKED result backed by an attempted command or test.
 This closes T154 as an execution task, but it does not approve a release.
-The private-stream failure, exact volume crash-window gap, helper-backed host path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
+The private-stream failure, exact volume crash-window gap, macOS helper-backed host path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
+
+## 2026-08-20 Native Linux Source-Development Run
+
+This run used a dedicated OrbStack machine named `codock-linux`:
+
+| Component | Value |
+|---|---|
+| OS | Ubuntu 24.04.4 LTS |
+| Architecture | arm64 |
+| Kernel | `7.0.14-orbstack-00380-ga7e0a2dc9535` |
+| Docker Engine | 29.1.3, installed and running inside the VM |
+| Docker Compose | 2.40.3 |
+| Go | 1.26.6, installed inside the VM |
+| Install profile | `source-development` |
+
+The binaries were built inside the VM.
+The installer placed the root helper at `/usr/local/libexec/codock-host-helper`, installed `codock-host-helper-source.service`, enrolled UID 501, and started the per-user daemon with systemd.
+The helper files were root-owned with modes 0755 and 0644.
+Enrollment and runtime receipts were root-owned 0600 files.
+The helper socket was owned by the enrolled user with mode 0600.
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Native repository test run | PASS | `go test ./...` passed natively before installation; the repository-wide race suite had already passed on the host for the same commit |
+| Repeated source installation | PASS | Reinstall replaced both binaries, refreshed artifact digests through enrollment, restarted the user daemon, and returned setup `ready` |
+| Setup and diagnostics | PASS | `codock setup` returned `ready`; all 17 `codock doctor` checks returned `ok` |
+| Two conflicting projects | PASS | Projects A and B ran together with eight available endpoints while Docker published only random `127.0.0.1` ports |
+| HTTP routing | PASS | The four canonical port 80 hostnames returned the distinct fixture identities |
+| PostgreSQL isolation | PASS | Both `db.*.dev.test:5432` endpoints stored and returned their own project value |
+| Redis isolation | PASS | Both `redis.*.dev.test:6379` endpoints stored and returned their own project value |
+| Selective down | PASS | Stopping A removed only A's names and listeners; B continued serving HTTP, PostgreSQL, and Redis |
+| Daemon restart recovery | PASS | Restarting `codock.service` restored B's HTTP and TCP data plane from persisted desired state; `doctor` returned `ok` |
+| Installed uninstall | PASS | Uninstall removed aliases, hosts entries, helper binary, root service file, receipts, generated overrides, user service, and runtime directories; project source and Docker resources were preserved |
+| Repeated uninstall | PASS | A second invocation without a daemon returned the persisted terminal result after validating private state and absent service artifacts |
+| Ordinary Compose escape hatch | PASS | The unchanged B source started with plain `docker compose`; HTTP, PostgreSQL, and Redis worked on its original ports |
+
+The run found and fixed five production-only issues: helper startup readiness, Linux user-service restart during upgrades, Compose distribution-version parsing, host-runtime activation after daemon restart, and diagnostics retaining removed endpoints.
+The installed uninstall also exposed the missing no-daemon result path for a second invocation; the CLI now reads only a verified, immutable completed result.
+
+This is not release-package evidence.
+No Debian package was assembled, rootless Docker was not used, Docker itself was not restarted during an active operation, and no external peer tested LAN isolation.
 
 ## Conclusions
 
@@ -663,6 +704,10 @@ The host tests also confirm two privileged-operation assumptions:
 
 The host helper and descriptor-passing design remain required.
 
+The Ubuntu arm64 VM also passed the complete helper-backed path with native Docker.
+It used real `/etc/hosts` updates, Linux `127/8` addresses, port 80 descriptor transfer, canonical PostgreSQL and Redis listeners, daemon restart recovery, and receipt-verified uninstall.
+That evidence applies only to the source-development profile on Ubuntu 24.04 arm64.
+
 Compose accepts the full control graph and canonical lifecycle model through named pipes.
 Runtime configs work as canonical config `content`, and runtime secrets work as environment-backed Compose secrets.
 OrbStack does not support config or secret FIFOs because it bind-mounts those sources instead of snapshotting them.
@@ -670,13 +715,13 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 ## Remaining Gates
 
 - Repeat the same runtime scenarios with Docker Desktop on current and previous supported macOS releases.
-- Run on every supported native Linux family and rootless Docker configuration.
+- Run on the remaining supported Linux families and every rootless Docker configuration.
 - Validate privileged macOS `/32` alias creation, reconciliation, and removal through the signed helper.
 - Validate low-port listener descriptor passing for HTTP port 80 and TCP ports below 1024.
 - Repeat the private control graph, config-content, and environment-backed-secret test on every supported Compose release target.
-- Validate the implemented TCP proxy through helper-provisioned stable `127.80.x.y` addresses instead of injected listeners.
-- Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses.
-- Validate the implemented Caddy gateway through the helper-provided `127.0.0.1:80` listener rather than an unprivileged injected port.
+- Repeat the helper-provisioned TCP proxy and stable `127.80.x.y` address path on the remaining release targets.
+- Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses on the remaining release targets.
+- Repeat the Caddy gateway through the helper-provided `127.0.0.1:80` listener on macOS and the remaining Linux targets.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
 - Repeat the recovery counts on the missing release hosts and run the gated Docker daemon restart scenario from `quickstart.md`.
 
