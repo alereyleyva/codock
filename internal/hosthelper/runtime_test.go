@@ -272,6 +272,30 @@ func TestServeRuntimeRefusesUnsafeStaleSocket(t *testing.T) {
 	}
 }
 
+func TestPrepareRuntimeParentNormalizesLaunchdUmaskMode(t *testing.T) {
+	profile, paths := runtimeFixture(t, InstallModeSourceDevelopment)
+	if err := os.Mkdir(paths.RuntimeParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := prepareRuntimeParent(ServeRuntimeOptions{
+		Profile: profile,
+		Paths:   paths,
+		OwnerUID: func(string, os.FileInfo) (int, error) {
+			return 0, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(paths.RuntimeParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("runtime parent mode = %04o, want 0755", info.Mode().Perm())
+	}
+}
+
 func runtimeFixture(t *testing.T, mode InstallMode) (RuntimeProfile, RuntimePaths) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cd-runtime-")

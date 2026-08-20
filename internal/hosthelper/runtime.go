@@ -308,6 +308,9 @@ func prepareRuntimeParent(options ServeRuntimeOptions) error {
 	if err := validateSecureDirectory(options.Paths.RuntimeParent, options.OwnerUID); err != nil {
 		return fmt.Errorf("validate host-helper runtime parent: %w", err)
 	}
+	if err := os.Chmod(options.Paths.RuntimeParent, 0o755); err != nil {
+		return fmt.Errorf("set host-helper runtime parent mode: %w", err)
+	}
 	return nil
 }
 
