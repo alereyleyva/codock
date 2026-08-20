@@ -16,12 +16,13 @@ type Proxy struct {
 	mu          sync.Mutex
 	upstream    string
 	connections map[net.Conn]struct{}
+	report      func(error)
 	closing     bool
 	closeOnce   sync.Once
 	waitGroup   sync.WaitGroup
 }
 
-func newProxy(ctx context.Context, listener net.Listener, upstream string) *Proxy {
+func newProxy(ctx context.Context, listener net.Listener, upstream string, report func(error)) *Proxy {
 	ctx, cancel := context.WithCancel(ctx)
 	return &Proxy{
 		listener:    listener,
@@ -29,6 +30,7 @@ func newProxy(ctx context.Context, listener net.Listener, upstream string) *Prox
 		cancel:      cancel,
 		upstream:    upstream,
 		connections: make(map[net.Conn]struct{}),
+		report:      report,
 	}
 }
 
@@ -113,6 +115,9 @@ func (proxy *Proxy) forward(downstream net.Conn, upstreamAddress string) {
 
 	upstream, err := (&net.Dialer{}).DialContext(proxy.context, "tcp", upstreamAddress)
 	if err != nil {
+		if proxy.report != nil {
+			proxy.report(fmt.Errorf("dial TCP upstream %s: %w", upstreamAddress, err))
+		}
 		return
 	}
 	if !proxy.track(upstream) {

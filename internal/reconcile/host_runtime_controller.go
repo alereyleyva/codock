@@ -66,6 +66,7 @@ type HostRuntimeControllerOptions struct {
 	DialHelper     func(context.Context, hosthelper.ClientOptions) (HostHelperClient, error)
 	StartGateway   func(httpgateway.Options, net.Listener) (GatewayRuntime, error)
 	NewTCPManager  func() TCPRuntime
+	ReportTCPError func(string, error)
 }
 
 type HostRuntimeController struct {
@@ -112,7 +113,7 @@ func NewHostRuntimeController(options HostRuntimeControllerOptions) (*HostRuntim
 		}
 	}
 	if options.NewTCPManager == nil {
-		options.NewTCPManager = func() TCPRuntime { return tcpproxy.NewManager() }
+		options.NewTCPManager = func() TCPRuntime { return tcpproxy.NewManager(options.ReportTCPError) }
 	}
 	return &HostRuntimeController{options: options, problem: errors.New("host runtime setup has not been activated")}, nil
 }

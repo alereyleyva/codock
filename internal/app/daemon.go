@@ -113,6 +113,9 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		controller, err := reconcile.NewHostRuntimeController(reconcile.HostRuntimeControllerOptions{
 			InstallationID: installationID, AuthorizedUID: authorizedUID, InstallMode: mode,
 			GOOS: runtime.GOOS, FilesystemRoot: "/", RuntimeDir: paths.RuntimeDir, State: store,
+			ReportTCPError: func(endpointID string, err error) {
+				logger.Warn("TCP proxy connection failed", "endpoint_id", endpointID, "error", err)
+			},
 		})
 		if err != nil {
 			return fmt.Errorf("initialize host runtime controller: %w", err)

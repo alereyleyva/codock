@@ -21,12 +21,17 @@ var (
 type Manager struct {
 	mu        sync.Mutex
 	proxies   map[string]*Proxy
+	report    func(string, error)
 	closed    bool
 	waitGroup sync.WaitGroup
 }
 
-func NewManager() *Manager {
-	return &Manager{proxies: make(map[string]*Proxy)}
+func NewManager(reporters ...func(string, error)) *Manager {
+	manager := &Manager{proxies: make(map[string]*Proxy)}
+	if len(reporters) > 0 {
+		manager.report = reporters[0]
+	}
+	return manager
 }
 
 func (manager *Manager) Add(ctx context.Context, id string, listener net.Listener, upstream string) error {
@@ -52,7 +57,7 @@ func (manager *Manager) Add(ctx context.Context, id string, listener net.Listene
 		manager.mu.Unlock()
 		return ErrProxyExists
 	}
-	proxy := newProxy(ctx, listener, upstream)
+	proxy := newProxy(ctx, listener, upstream, func(err error) { manager.reportError(id, err) })
 	manager.proxies[id] = proxy
 	manager.waitGroup.Add(1)
 	manager.mu.Unlock()
@@ -120,10 +125,18 @@ func (manager *Manager) Health(context.Context) error {
 
 func (manager *Manager) run(id string, proxy *Proxy) {
 	defer manager.waitGroup.Done()
-	_ = proxy.serve()
+	if err := proxy.serve(); err != nil {
+		manager.reportError(id, err)
+	}
 	manager.mu.Lock()
 	if manager.proxies[id] == proxy {
 		delete(manager.proxies, id)
 	}
 	manager.mu.Unlock()
+}
+
+func (manager *Manager) reportError(id string, err error) {
+	if manager.report != nil && err != nil {
+		manager.report(id, err)
+	}
 }
