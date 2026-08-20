@@ -530,6 +530,9 @@ func (service *OperationService) DiagnosticEndpoints(ctx context.Context) error 
 	tracked := make([]trackedEndpoint, 0)
 	for _, environment := range environments {
 		for _, endpoint := range environment.Endpoints {
+			if !shouldCheckDiagnosticEndpoint(endpoint.Status) {
+				continue
+			}
 			address := net.JoinHostPort(endpoint.Host, fmt.Sprint(endpoint.Port))
 			if endpoint.Status == domain.EndpointStatusAvailable {
 				tracked = append(tracked, trackedEndpoint{address: address})
@@ -576,6 +579,9 @@ func (service *OperationService) DiagnosticResolver(ctx context.Context) error {
 	}
 	for _, environment := range environments {
 		for _, endpoint := range environment.Endpoints {
+			if !shouldCheckDiagnosticEndpoint(endpoint.Status) {
+				continue
+			}
 			addresses, err := net.DefaultResolver.LookupHost(ctx, endpoint.Host)
 			local := false
 			for _, address := range addresses {
@@ -590,6 +596,10 @@ func (service *OperationService) DiagnosticResolver(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func shouldCheckDiagnosticEndpoint(status domain.EndpointStatus) bool {
+	return status != domain.EndpointStatusRemoved
 }
 
 func randomOperationID() domain.ID {
