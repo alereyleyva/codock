@@ -21,3 +21,111 @@ jobs:
       - run: go test ./...
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Run all fuzz targets
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          : > artifacts/fuzz.log
+
+          status=0
+          target_count=0
+          if ! packages="$(go list ./... 2>&1)"; then
+            printf '%s\n' "$packages" | tee -a artifacts/fuzz.log
+            exit 1
+          fi
+
+          while IFS= read -r package; do
+            if ! targets="$(go test -run='^$' -list='^Fuzz' "$package" 2>&1)"; then
+              printf 'Failed to discover fuzz targets in %s\n%s\n' "$package" "$targets" | tee -a artifacts/fuzz.log
+              status=1
+              continue
+            fi
+
+            while IFS= read -r target; do
+              if [[ ! "$target" =~ ^Fuzz[A-Za-z0-9_]*$ ]]; then
+                continue
+              fi
+
+              target_count=$((target_count + 1))
+              printf 'Running %s in %s\n' "$target" "$package" | tee -a artifacts/fuzz.log
+              if ! go test -run='^$' -fuzz="^${target}$" -fuzztime=30s "$package" 2>&1 | tee -a artifacts/fuzz.log; then
+                status=1
+              fi
+            done <<< "$targets"
+          done <<< "$packages"
+
+          if ((target_count == 0)); then
+            printf 'No fuzz targets found\n' | tee -a artifacts/fuzz.log
+            exit 1
+          fi
+
+          exit "$status"
+      - name: Upload fuzz failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/fuzz.log
+            **/testdata/fuzz/**
+          if-no-files-found: error
+          retention-days: 14
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Run full race suite
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          go test -race ./... 2>&1 | tee artifacts/race.log
+      - name: Upload race failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: race-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/race.log
+          if-no-files-found: error
+          retention-days: 14
+
+  vulnerability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Run full vulnerability scan
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./... 2>&1 | tee artifacts/govulncheck.log
+      - name: Upload vulnerability failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vulnerability-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/govulncheck.log
+          if-no-files-found: error
+          retention-days: 14
