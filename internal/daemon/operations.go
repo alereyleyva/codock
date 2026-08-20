@@ -40,6 +40,14 @@ func (client *Client) SubmitSetup(ctx context.Context, request SetupRequest) (Op
 	return accepted, nil
 }
 
+func (client *Client) SubmitUninstall(ctx context.Context, request UninstallRequest) (OperationAcceptedResponse, error) {
+	var accepted OperationAcceptedResponse
+	if err := client.Do(ctx, http.MethodPost, "/uninstall", request, &accepted); err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	return accepted, nil
+}
+
 func (client *Client) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
 	if strings.TrimSpace(operationID) == "" || strings.Contains(operationID, "/") {
 		return OperationResponse{}, errors.New("operation ID is invalid")

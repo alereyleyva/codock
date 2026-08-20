@@ -75,6 +75,10 @@ type ListenerResponse struct {
 	ReceiptID  string    `json:"receipt_id"`
 }
 
+type UninstallRequest struct {
+	Generation int64 `json:"generation"`
+}
+
 type ErrorEnvelope struct {
 	Error domain.Problem `json:"error"`
 }

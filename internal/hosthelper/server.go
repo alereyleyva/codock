@@ -38,6 +38,7 @@ type Server struct {
 	loopback   loopbackManager
 	listeners  listenerManager
 	errorLog   *log.Logger
+	uninstall  UninstallOptions
 }
 
 type peerIdentity struct {
@@ -71,10 +72,20 @@ func NewServer(options ServerOptions) (*Server, error) {
 	server.hosts = hostsManager{path: options.HostsPath, installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
 	server.loopback = loopbackManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store, adapter: newLoopbackAdapter(runner)}
 	server.listeners = listenerManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
+	server.uninstall = UninstallOptions{
+		ReceiptPath: options.ReceiptPath, EnrollmentReceiptPath: filepath.Join(filepath.Dir(options.ReceiptPath), EnrollmentReceiptFilename), HostsPath: options.HostsPath,
+		InstallationID: options.InstallationID, AuthorizedUID: options.AuthorizedUID, LoopbackCIDR: options.LoopbackCIDR,
+		CloseListener: func(context.Context, string) error { return nil },
+		RemoveAliases: func(ctx context.Context, aliases []string) error {
+			_, err := server.loopback.adapter.Reconcile(ctx, aliases, nil)
+			return err
+		},
+	}
 	router := http.NewServeMux()
 	router.HandleFunc("POST /v1/hosts/reconcile", server.reconcileHosts)
 	router.HandleFunc("POST /v1/loopback/reconcile", server.reconcileLoopback)
 	router.HandleFunc("POST /v1/listeners/acquire", server.acquireListener)
+	router.HandleFunc("POST /v1/installations/{installation_id}/uninstall", server.uninstallInstallation)
 	router.HandleFunc("/", func(response http.ResponseWriter, _ *http.Request) {
 		writeProblem(response, http.StatusNotFound, domain.NewProblem(domain.ErrorCodeNotFound, "The requested host-helper resource is unavailable.", "request_path", "Use a supported host-helper API path.", nil))
 	})
@@ -100,6 +111,28 @@ func NewServer(options ServerOptions) (*Server, error) {
 		},
 	}
 	return server, nil
+}
+
+func (server *Server) uninstallInstallation(response http.ResponseWriter, request *http.Request) {
+	if request.PathValue("installation_id") != server.uninstall.InstallationID {
+		writeProblem(response, http.StatusNotFound, domain.NewProblem(domain.ErrorCodeNotFound, "The host-helper installation is unavailable.", request.PathValue("installation_id"), "Use the enrolled installation ID.", nil))
+		return
+	}
+	var typedRequest UninstallRequest
+	if err := decodeStrict(request.Body, &typedRequest); err != nil {
+		writeProblem(response, http.StatusBadRequest, invalidArgumentProblem(err))
+		return
+	}
+	server.mu.Lock()
+	options := server.uninstall
+	options.Generation = typedRequest.Generation
+	result, err := Uninstall(request.Context(), options)
+	server.mu.Unlock()
+	if err != nil {
+		writeServerError(response, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, result)
 }
 
 func (server *Server) Serve() error {

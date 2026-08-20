@@ -44,6 +44,7 @@ type DaemonOptions struct {
 	DownRunner      daemon.DownRunner
 	HostRuntime     reconcile.HostRuntime
 	SetupRunner     daemon.SetupRunner
+	UninstallRunner daemon.UninstallRunner
 }
 
 func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
@@ -114,9 +115,9 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		return fmt.Errorf("initialize environment operations: %w", err)
 	}
 	var maintenance *daemon.MaintenanceService
-	if options.SetupRunner != nil {
+	if options.SetupRunner != nil || options.UninstallRunner != nil {
 		maintenance, err = daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
-			Context: ctx, Store: store, Setup: options.SetupRunner, Drain: operations.DrainEnvironmentQueues,
+			Context: ctx, Store: store, Setup: options.SetupRunner, Uninstall: options.UninstallRunner, Drain: operations.DrainEnvironmentQueues,
 		})
 		if err != nil {
 			return fmt.Errorf("initialize setup operations: %w", err)

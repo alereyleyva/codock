@@ -98,6 +98,18 @@ func (client *Client) ReconcileLoopback(ctx context.Context, request LoopbackReq
 	return response, nil
 }
 
+func (client *Client) Uninstall(ctx context.Context, generation int64) (UninstallResult, error) {
+	if client == nil || generation < 0 {
+		return UninstallResult{}, errors.New("host-helper uninstall request is invalid")
+	}
+	var response UninstallResult
+	path := "/v1/installations/" + client.installationID + "/uninstall"
+	if err := client.doJSON(ctx, path, UninstallRequest{Generation: generation}, &response); err != nil {
+		return UninstallResult{}, err
+	}
+	return response, nil
+}
+
 func (client *Client) AcquireListener(ctx context.Context, request ListenerRequest) (net.Listener, ListenerResponse, error) {
 	if client == nil {
 		return nil, ListenerResponse{}, errors.New("host-helper client is not connected")

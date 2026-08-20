@@ -260,7 +260,7 @@ description: "Implementation tasks for Codock local orchestration"
 - [ ] T128 [P] [US6] Build and run package-trust, administrator-enrollment, peer-authentication, descriptor-passing, hosts transaction, interrupted setup, and uninstall spikes in test/integration/host_helper_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T129 [P] [US6] Build and run external-peer LAN, VPN-warning, restricted-Docker, and offline-operation spikes in test/integration/security_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T130 [P] [US6] Write helper enrollment, installed-artifact trust, authorized UID, CIDR replacement refusal, and bootstrap argument contract tests in test/contract/host_helper_enroll_test.go
-- [ ] T131 [P] [US6] Write setup and uninstall CLI/daemon contract tests for idempotency, maintenance ordering, mutation-intake closure, residual conflicts, and JSON output in test/contract/setup_uninstall_test.go
+- [X] T131 [P] [US6] Write setup and uninstall CLI/daemon contract tests for idempotency, maintenance ordering, mutation-intake closure, residual conflicts, and JSON output in test/contract/setup_uninstall_test.go
 - [ ] T132 [P] [US6] Write cross-account daemon socket, state file, helper API, receipt, and generated-artifact permission tests in test/integration/local_user_security_test.go
 - [ ] T133 [P] [US6] Write hostile manifest path, shell metacharacter, option injection, symlink swap, oversized input, and control-character tests in test/integration/project_input_security_test.go
 - [ ] T134 [P] [US6] Write credential canary tests across Compose capture, state, artifacts, output, diagnostics, and logs in test/integration/credential_safety_test.go
@@ -274,11 +274,11 @@ description: "Implementation tasks for Codock local orchestration"
 - [X] T139 [P] [US6] Implement LaunchAgent, systemd user-service, and foreground fallback registration in internal/platform/darwin/service.go and internal/platform/linux/service.go
 - [X] T140 [US6] Implement durable installation-wide setup and uninstall queues, environment-queue drain, maintenance locking, and atomic mutation-intake closure in internal/state/maintenance.go and internal/reconcile/maintenance.go
 - [X] T141 [US6] Implement setup capability verification, private path initialization, trusted helper activation, explicit change preview, enrollment, service registration, and shared-resource reconciliation in internal/reconcile/setup.go
-- [ ] T142 [US6] Implement receipt-verified helper uninstall for hosts blocks, aliases, listeners, service artifacts, partial progress, conflicts, and receipt-last removal in internal/hosthelper/uninstall.go
-- [ ] T143 [US6] Implement user-service shutdown, runtime cleanup, generated-artifact cleanup, preserved project data, helper uninstall, residual reporting, and resumable uninstall in internal/reconcile/uninstall.go
-- [ ] T144 [US6] Implement daemon setup and uninstall submission, idempotent retry attachment, maintenance status polling, and closed-intake errors in internal/daemon/maintenance.go
+- [X] T142 [US6] Implement receipt-verified helper uninstall for hosts blocks, aliases, listeners, service artifacts, partial progress, conflicts, and receipt-last removal in internal/hosthelper/uninstall.go
+- [X] T143 [US6] Implement user-service shutdown, runtime cleanup, generated-artifact cleanup, preserved project data, helper uninstall, residual reporting, and resumable uninstall in internal/reconcile/uninstall.go
+- [X] T144 [US6] Implement daemon setup and uninstall submission, idempotent retry attachment, maintenance status polling, and closed-intake errors in internal/daemon/maintenance.go
 - [X] T145 [US6] Implement `codock setup` with change preview, explicit elevation boundary, human/JSON results, and resumable behavior in internal/cli/setup.go
-- [ ] T146 [US6] Implement `codock uninstall` with human/JSON results, residual manual actions, preserved-data reporting, and resumable behavior in internal/cli/uninstall.go
+- [X] T146 [US6] Implement `codock uninstall` with human/JSON results, residual manual actions, preserved-data reporting, and resumable behavior in internal/cli/uninstall.go
 - [X] T147 [P] [US6] Add macOS installer service definitions and Linux system package service definitions in packaging/macos/codock-host-helper.plist, packaging/macos/distribution.xml, packaging/linux/codock-host-helper.service, and packaging/linux/tmpfiles.conf
 - [ ] T148 [US6] Run setup, security, offline, uninstall, and ordinary-Compose escape-hatch suites on each release target and record evidence in specs/001-codock-local-orchestration/runtime-validation.md
 

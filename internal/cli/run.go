@@ -21,11 +21,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stderr, "Do not run codock setup as root. Codock elevates only the fixed host-helper enrollment command.\n")
 		return 1
 	}
-	if len(args) > 0 && (args[0] == "setup" || args[0] == "up" || args[0] == "down" || args[0] == "ps" || args[0] == "endpoint" || args[0] == "doctor") {
+	if len(args) > 0 && (args[0] == "setup" || args[0] == "uninstall" || args[0] == "up" || args[0] == "down" || args[0] == "ps" || args[0] == "endpoint" || args[0] == "doctor") {
 		if invalidClientCommand(args) {
 			switch args[0] {
 			case "setup":
 				return runSetup(ctx, args[1:], stdout, stderr, setupDependencies{})
+			case "uninstall":
+				return runUninstall(ctx, args[1:], stdout, stderr, uninstallDependencies{})
 			case "up":
 				return runUp(ctx, args[1:], stdout, stderr, upDependencies{})
 			case "down":
@@ -53,6 +55,9 @@ func invalidClientCommand(args []string) bool {
 	case "setup":
 		_, err := ParseSetupCommand(args[1:])
 		return err != nil
+	case "uninstall":
+		_, err := ParseUninstallCommand(args[1:])
+		return err != nil
 	case "up":
 		_, err := ParseUpCommand(args[1:])
 		return err != nil
@@ -75,7 +80,7 @@ func invalidClientCommand(args []string) bool {
 
 func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer, client DaemonClient) int {
 	if len(args) == 0 || client == nil {
-		_, _ = io.WriteString(stderr, "Usage: codock <setup|up|down|ps|endpoint|doctor|daemon>\n")
+		_, _ = io.WriteString(stderr, "Usage: codock <setup|uninstall|up|down|ps|endpoint|doctor|daemon>\n")
 		return 2
 	}
 	switch args[0] {
@@ -85,6 +90,12 @@ func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer,
 			return runSetup(ctx, args[1:], stdout, stderr, setupDependencies{})
 		}
 		return runSetup(ctx, args[1:], stdout, stderr, setupDependencies{client: setup, requestID: newRequestID, elevate: authorizeSetupChange})
+	case "uninstall":
+		uninstall, ok := client.(uninstallClient)
+		if !ok {
+			return runUninstall(ctx, args[1:], stdout, stderr, uninstallDependencies{})
+		}
+		return runUninstall(ctx, args[1:], stdout, stderr, uninstallDependencies{client: uninstall, requestID: newRequestID})
 	case "up":
 		return runUp(ctx, args[1:], stdout, stderr, upDependencies{
 			discover:         manifest.Discover,
@@ -112,7 +123,7 @@ func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		return runDoctor(ctx, args[1:], stdout, stderr, doctor)
 	default:
-		_, _ = io.WriteString(stderr, "Usage: codock <setup|up|down|ps|endpoint|doctor|daemon>\n")
+		_, _ = io.WriteString(stderr, "Usage: codock <setup|uninstall|up|down|ps|endpoint|doctor|daemon>\n")
 		return 2
 	}
 }

@@ -127,6 +127,41 @@ func (store *Store) GeneratedArtifactsByEnvironment(ctx context.Context, environ
 	return artifacts, nil
 }
 
+func (store *Store) GeneratedArtifacts(ctx context.Context) ([]domain.GeneratedArtifact, error) {
+	rows, err := store.queryRows(ctx, `SELECT id FROM generated_artifacts ORDER BY path, generation`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []domain.ID
+	for rows.Next() {
+		var id domain.ID
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	artifacts := make([]domain.GeneratedArtifact, 0, len(ids))
+	for _, id := range ids {
+		artifact, err := store.GeneratedArtifact(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		artifacts = append(artifacts, artifact)
+	}
+	if artifacts == nil {
+		artifacts = []domain.GeneratedArtifact{}
+	}
+	return artifacts, nil
+}
+
 func (store *Store) CreateHostChangeReceipt(ctx context.Context, receipt domain.HostChangeReceipt) error {
 	if err := receipt.Validate(); err != nil {
 		return err

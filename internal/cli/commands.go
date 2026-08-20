@@ -41,6 +41,20 @@ type SetupCommand struct {
 	JSON bool
 }
 
+type UninstallCommand struct {
+	JSON bool
+}
+
+func ParseUninstallCommand(args []string) (UninstallCommand, error) {
+	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	jsonOutput := flags.Bool("json", false, "write JSON output")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return UninstallCommand{}, errors.New("invalid uninstall arguments")
+	}
+	return UninstallCommand{JSON: *jsonOutput}, nil
+}
+
 func ParseSetupCommand(args []string) (SetupCommand, error) {
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

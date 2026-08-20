@@ -20,11 +20,18 @@ type receiptStore struct {
 }
 
 type receiptState struct {
-	InstallationID string           `json:"installation_id"`
-	AuthorizedUID  int              `json:"authorized_uid"`
-	LoopbackCIDR   string           `json:"loopback_cidr"`
-	Hosts          *hostsReceipt    `json:"hosts,omitempty"`
-	Loopback       *loopbackReceipt `json:"loopback,omitempty"`
+	InstallationID   string            `json:"installation_id"`
+	AuthorizedUID    int               `json:"authorized_uid"`
+	LoopbackCIDR     string            `json:"loopback_cidr"`
+	Hosts            *hostsReceipt     `json:"hosts,omitempty"`
+	Loopback         *loopbackReceipt  `json:"loopback,omitempty"`
+	Listeners        []string          `json:"listeners,omitempty"`
+	ServiceArtifacts []artifactReceipt `json:"service_artifacts,omitempty"`
+}
+
+type artifactReceipt struct {
+	Path          string `json:"path"`
+	ContentDigest string `json:"content_digest"`
 }
 
 type hostsReceipt struct {
@@ -112,6 +119,26 @@ func validateReceiptState(state receiptState, loopbackCIDR netip.Prefix) error {
 		if err != nil || digest != state.Loopback.DesiredDigest {
 			return errors.New("loopback receipt digest does not match its addresses")
 		}
+	}
+	seenListeners := make(map[string]struct{}, len(state.Listeners))
+	for _, listenerID := range state.Listeners {
+		if strings.TrimSpace(listenerID) == "" {
+			return errors.New("listener receipt is incomplete")
+		}
+		if _, exists := seenListeners[listenerID]; exists {
+			return errors.New("listener receipt is duplicated")
+		}
+		seenListeners[listenerID] = struct{}{}
+	}
+	seenArtifacts := make(map[string]struct{}, len(state.ServiceArtifacts))
+	for _, artifact := range state.ServiceArtifacts {
+		if !filepath.IsAbs(artifact.Path) || filepath.Clean(artifact.Path) != artifact.Path || !strings.HasPrefix(artifact.ContentDigest, "sha256:") {
+			return errors.New("service artifact receipt is incomplete")
+		}
+		if _, exists := seenArtifacts[artifact.Path]; exists {
+			return errors.New("service artifact receipt is duplicated")
+		}
+		seenArtifacts[artifact.Path] = struct{}{}
 	}
 	return nil
 }

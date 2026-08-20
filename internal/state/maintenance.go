@@ -4,11 +4,41 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
 )
+
+func (store *Store) SaveMaintenanceResult(ctx context.Context, operationID domain.ID, result any) error {
+	if operationID == "" || result == nil {
+		return errors.New("maintenance operation ID and result are required")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	changed, err := store.execRowsAffected(ctx, `UPDATE operations SET maintenance_result = ? WHERE id = ? AND action IN ('setup', 'uninstall') AND status = 'running'`, string(encoded), operationID)
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (store *Store) MaintenanceResult(ctx context.Context, operationID domain.ID, result any) error {
+	if operationID == "" || result == nil {
+		return errors.New("maintenance operation ID and result are required")
+	}
+	var encoded string
+	if err := store.queryRow(ctx, `SELECT maintenance_result FROM operations WHERE id = ? AND action IN ('setup', 'uninstall') AND maintenance_result IS NOT NULL`, operationID).Scan(&encoded); err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(encoded), result)
+}
 
 var (
 	ErrEnvironmentMutationIntakeClosed = errors.New("environment mutation intake is closed")

@@ -25,12 +25,17 @@ type SetupOperations interface {
 	SubmitSetup(context.Context, SetupRequest) (OperationAcceptedResponse, error)
 }
 
+type UninstallOperations interface {
+	SubmitUninstall(context.Context, UninstallRequest) (OperationAcceptedResponse, error)
+}
+
 var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRunner) http.Handler {
 	router := http.NewServeMux()
 	registerQueryRoutes(router, operations)
 	registerSetupRoutes(router, operations)
+	registerUninstallRoutes(router, operations)
 	if len(doctors) > 0 {
 		router.Handle("POST /v1/doctor", NewDoctorHandler(doctors[0]))
 		router.HandleFunc("/v1/doctor", wrongMethodHandler)
@@ -92,6 +97,27 @@ func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRu
 		writeJSON(response, http.StatusOK, operation)
 	})
 	return router
+}
+
+func registerUninstallRoutes(router *http.ServeMux, operations EnvironmentOperations) {
+	router.HandleFunc("POST /v1/uninstall", func(response http.ResponseWriter, request *http.Request) {
+		uninstall, ok := operations.(UninstallOperations)
+		if !ok {
+			writeProblem(response, http.StatusServiceUnavailable, unavailableUninstallProblem())
+			return
+		}
+		var uninstallRequest UninstallRequest
+		if err := DecodeStrict(request.Body, &uninstallRequest); err != nil || strings.TrimSpace(uninstallRequest.RequestID) == "" {
+			writeProblem(response, http.StatusBadRequest, domain.NewProblem(domain.ErrorCodeInvalidArgument, "The uninstall request is invalid.", "request_body", "Retry uninstall with a new request ID.", nil))
+			return
+		}
+		accepted, err := uninstall.SubmitUninstall(request.Context(), uninstallRequest)
+		if err != nil {
+			writeOperationError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusAccepted, accepted)
+	})
 }
 
 func registerSetupRoutes(router *http.ServeMux, operations EnvironmentOperations) {
@@ -197,4 +223,8 @@ func unavailableOperationsProblem() *domain.Problem {
 
 func unavailableSetupProblem() *domain.Problem {
 	return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
+}
+
+func unavailableUninstallProblem() *domain.Problem {
+	return domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Uninstall operations are unavailable.", "daemon", "Restart the Codock daemon with uninstall support and retry.", nil)
 }

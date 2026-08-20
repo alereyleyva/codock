@@ -66,6 +66,20 @@ func (store *Store) exec(ctx context.Context, query string, args ...any) error {
 	return err
 }
 
+func (store *Store) execRowsAffected(ctx context.Context, query string, args ...any) (int64, error) {
+	var result sql.Result
+	var err error
+	if store.tx != nil {
+		result, err = store.tx.ExecContext(ctx, query, args...)
+	} else {
+		result, err = store.db.ExecContext(ctx, query, args...)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func (store *Store) queryRow(ctx context.Context, query string, args ...any) *sql.Row {
 	if store.tx != nil {
 		return store.tx.QueryRowContext(ctx, query, args...)

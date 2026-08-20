@@ -57,6 +57,10 @@ type SetupRequest struct {
 	RequestID string `json:"request_id"`
 }
 
+type UninstallRequest struct {
+	RequestID string `json:"request_id"`
+}
+
 type SetupPreviewChange struct {
 	Name        string                      `json:"name"`
 	Description string                      `json:"description"`
@@ -74,6 +78,13 @@ type SetupResponse struct {
 	Status  reconcile.SetupStatus   `json:"status"`
 	Checks  []reconcile.SetupCheck  `json:"checks"`
 	Changes []reconcile.SetupChange `json:"changes"`
+}
+
+type UninstallResponse struct {
+	Status               reconcile.UninstallStatus  `json:"status"`
+	Removed              []string                   `json:"removed"`
+	ResidualActions      []reconcile.ResidualAction `json:"residual_actions"`
+	PreservedProjectData []string                   `json:"preserved_project_data"`
 }
 
 type ReconcileRequest struct {
@@ -111,6 +122,7 @@ type OperationResult struct {
 	AllocationsRetained bool                     `json:"allocations_retained"`
 	Forgotten           bool                     `json:"forgotten"`
 	Setup               *SetupResponse           `json:"setup,omitempty"`
+	Uninstall           *UninstallResponse       `json:"uninstall,omitempty"`
 }
 
 type EndpointResponse struct {

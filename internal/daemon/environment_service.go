@@ -127,6 +127,9 @@ func (service *OperationService) SubmitUp(ctx context.Context, request UpRequest
 		EndpointNames:  manifestEndpointNames(loaded),
 		CreatedAt:      service.now().UTC(),
 	})
+	if errors.Is(err, state.ErrEnvironmentMutationIntakeClosed) {
+		return OperationAcceptedResponse{}, closedMutationIntakeProblem(err)
+	}
 	if errors.Is(err, state.ErrRequestIDConflict) {
 		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeRequestIDConflict, "The request ID was already used for another operation.", request.RequestID, "Use a new request ID and retry the command.", nil)
 	}
@@ -154,6 +157,9 @@ func (service *OperationService) SubmitDown(ctx context.Context, request DownReq
 		Project: request.Project, Environment: request.Environment, DeleteVolumes: request.DeleteVolumes,
 		Forget: request.Forget, CreatedAt: service.now().UTC(),
 	})
+	if errors.Is(err, state.ErrEnvironmentMutationIntakeClosed) {
+		return OperationAcceptedResponse{}, closedMutationIntakeProblem(err)
+	}
 	if errors.Is(err, state.ErrRequestIDConflict) {
 		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeRequestIDConflict, "The request ID was already used for another operation.", request.RequestID, "Use a new request ID and retry the command.", nil)
 	}
@@ -193,7 +199,7 @@ func (service *OperationService) Operation(ctx context.Context, operationID stri
 	if err != nil {
 		return OperationResponse{}, err
 	}
-	if operation.Action == domain.OperationActionSetup {
+	if operation.Action == domain.OperationActionSetup || operation.Action == domain.OperationActionUninstall {
 		if service.maintenance == nil {
 			return OperationResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
 		}
@@ -274,17 +280,28 @@ func (service *OperationService) AttachMaintenance(maintenance *MaintenanceServi
 }
 
 func (service *OperationService) PreviewSetup(ctx context.Context) (SetupPreviewResponse, error) {
-	if service == nil || service.maintenance == nil {
+	if service == nil || service.maintenance == nil || service.maintenance.setup == nil {
 		return SetupPreviewResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
 	}
 	return service.maintenance.PreviewSetup(ctx)
 }
 
 func (service *OperationService) SubmitSetup(ctx context.Context, request SetupRequest) (OperationAcceptedResponse, error) {
-	if service == nil || service.maintenance == nil {
+	if service == nil || service.maintenance == nil || service.maintenance.setup == nil {
 		return OperationAcceptedResponse{}, domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "Setup operations are unavailable.", "daemon", "Restart the Codock daemon with setup support and retry.", nil)
 	}
 	return service.maintenance.SubmitSetup(ctx, request)
+}
+
+func (service *OperationService) SubmitUninstall(ctx context.Context, request UninstallRequest) (OperationAcceptedResponse, error) {
+	if service == nil || service.maintenance == nil || service.maintenance.uninstall == nil {
+		return OperationAcceptedResponse{}, unavailableUninstallProblem()
+	}
+	return service.maintenance.SubmitUninstall(ctx, request)
+}
+
+func closedMutationIntakeProblem(err error) *domain.Problem {
+	return domain.WrapProblem(err, domain.ErrorCodeConflict, "Environment mutation intake is closed because uninstall was accepted.", "environment", "Complete uninstall before installing Codock again.", nil)
 }
 
 func (service *OperationService) DrainEnvironmentQueues(ctx context.Context) error {

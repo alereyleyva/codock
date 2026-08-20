@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -112,6 +113,126 @@ func TestSetupCLIContractKeepsJSONResultAndProgressOnSeparateStreams(t *testing.
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.Status != reconcile.SetupStatusReady {
 		t.Fatalf("result=%#v error=%v", result, err)
 	}
+}
+
+func TestUninstallDaemonAndCLIContractAttachAndReportResidualJSON(t *testing.T) {
+	operations := &setupUninstallContractOperations{}
+	handler := daemon.NewEnvironmentHandler(operations)
+	body := `{"request_id":"uninstall-request"}`
+	var operationIDs []string
+	for range 2 {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/uninstall", strings.NewReader(body)))
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("submit status=%d body=%s", response.Code, response.Body.String())
+		}
+		var accepted daemon.OperationAcceptedResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &accepted); err != nil {
+			t.Fatal(err)
+		}
+		operationIDs = append(operationIDs, accepted.OperationID)
+	}
+	if operationIDs[0] != operationIDs[1] || operations.uninstallCreated != 1 {
+		t.Fatalf("operation IDs=%v created=%d", operationIDs, operations.uninstallCreated)
+	}
+
+	client := &setupUninstallContractClient{}
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithClient(context.Background(), []string{"uninstall", "--json"}, &stdout, &stderr, client)
+	var result daemon.UninstallResponse
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || exit != 1 || result.Status != reconcile.UninstallStatusResidual || len(result.ResidualActions) != 1 {
+		t.Fatalf("exit=%d result=%#v error=%v stdout=%q stderr=%q", exit, result, err, stdout.String(), stderr.String())
+	}
+}
+
+func TestUninstallDaemonContractRunsAfterAcceptedSetup(t *testing.T) {
+	ctx := context.Background()
+	store, err := state.Open(ctx, filepath.Join(t.TempDir(), "codock.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	if err := store.CreateInstallation(ctx, domain.Installation{ID: "installation", OwnerUID: 501, SchemaVersion: 1, Domain: "dev.test", LoopbackCIDR: netip.MustParsePrefix("127.80.0.0/16"), CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	order := &maintenanceContractOrder{}
+	index := 0
+	service, err := daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
+		Context: ctx, Store: store, Setup: order, Uninstall: order, Drain: func(context.Context) error { return nil },
+		NewID: func() domain.ID { index++; return domain.ID(fmt.Sprintf("maintenance-%d", index)) }, Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	setup, err := service.SubmitSetup(ctx, daemon.SetupRequest{RequestID: "setup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninstall, err := service.SubmitUninstall(ctx, daemon.UninstallRequest{RequestID: "uninstall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForSetupContractOperation(t, service, setup.OperationID)
+	waitForSetupContractOperation(t, service, uninstall.OperationID)
+	if got := order.snapshot(); strings.Join(got, ",") != "setup:"+setup.OperationID+",uninstall:"+uninstall.OperationID {
+		t.Fatalf("maintenance order = %v", got)
+	}
+	if _, err := service.SubmitSetup(ctx, daemon.SetupRequest{RequestID: "late"}); err == nil {
+		t.Fatal("setup intake remained open after uninstall acceptance")
+	}
+}
+
+type maintenanceContractOrder struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (*maintenanceContractOrder) Preview(context.Context) (reconcile.SetupResult, error) {
+	return reconcile.SetupResult{Status: reconcile.SetupStatusPreview, Checks: []reconcile.SetupCheck{}, Changes: []reconcile.SetupChange{}}, nil
+}
+func (order *maintenanceContractOrder) Setup(_ context.Context, ids ...domain.ID) (reconcile.SetupResult, error) {
+	order.mu.Lock()
+	for _, id := range ids {
+		order.calls = append(order.calls, "setup:"+string(id))
+	}
+	order.mu.Unlock()
+	return reconcile.SetupResult{Status: reconcile.SetupStatusReady, Checks: []reconcile.SetupCheck{}, Changes: []reconcile.SetupChange{}}, nil
+}
+func (order *maintenanceContractOrder) Uninstall(_ context.Context, ids ...domain.ID) (reconcile.UninstallResult, error) {
+	order.mu.Lock()
+	for _, id := range ids {
+		order.calls = append(order.calls, "uninstall:"+string(id))
+	}
+	order.mu.Unlock()
+	return reconcile.UninstallResult{Status: reconcile.UninstallStatusRemoved, Removed: []string{}, ResidualActions: []reconcile.ResidualAction{}, PreservedProjectData: []string{"project data"}}, nil
+}
+func (order *maintenanceContractOrder) snapshot() []string {
+	order.mu.Lock()
+	defer order.mu.Unlock()
+	return append([]string(nil), order.calls...)
+}
+
+type setupUninstallContractOperations struct {
+	setupContractOperations
+	uninstallCreated int
+}
+
+func (operations *setupUninstallContractOperations) SubmitUninstall(context.Context, daemon.UninstallRequest) (daemon.OperationAcceptedResponse, error) {
+	if operations.uninstallCreated == 0 {
+		operations.uninstallCreated++
+	}
+	return daemon.OperationAcceptedResponse{OperationID: "uninstall-operation", Status: domain.OperationStatusQueued}, nil
+}
+
+type setupUninstallContractClient struct{ setupContractClient }
+
+func (*setupUninstallContractClient) SubmitUninstall(context.Context, daemon.UninstallRequest) (daemon.OperationAcceptedResponse, error) {
+	return daemon.OperationAcceptedResponse{OperationID: "uninstall-operation", Status: domain.OperationStatusQueued}, nil
+}
+func (*setupUninstallContractClient) Operation(context.Context, string) (daemon.OperationResponse, error) {
+	return daemon.OperationResponse{ID: "uninstall-operation", Action: domain.OperationActionUninstall, Status: domain.OperationStatusSucceeded, Phase: "complete", Result: &daemon.OperationResult{Uninstall: &daemon.UninstallResponse{Status: reconcile.UninstallStatusResidual, ResidualActions: []reconcile.ResidualAction{{Resource: "/tmp/hosts", Message: "modified", Remediation: "remove manually"}}, PreservedProjectData: []string{"project data"}}}}, nil
 }
 
 type setupContractOperations struct {

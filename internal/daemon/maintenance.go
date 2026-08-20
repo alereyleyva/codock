@@ -17,33 +17,40 @@ type SetupRunner interface {
 	Setup(context.Context, ...domain.ID) (reconcile.SetupResult, error)
 }
 
+type UninstallRunner interface {
+	Uninstall(context.Context, ...domain.ID) (reconcile.UninstallResult, error)
+}
+
 type MaintenanceServiceOptions struct {
-	Context context.Context
-	Store   *state.Store
-	Setup   SetupRunner
-	Drain   func(context.Context) error
-	NewID   func() domain.ID
-	Now     func() time.Time
+	Context   context.Context
+	Store     *state.Store
+	Setup     SetupRunner
+	Uninstall UninstallRunner
+	Drain     func(context.Context) error
+	NewID     func() domain.ID
+	Now       func() time.Time
 }
 
 type MaintenanceService struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	store      *state.Store
-	setup      SetupRunner
-	newID      func() domain.ID
-	now        func() time.Time
-	reconciler *reconcile.MaintenanceReconciler
-	wake       chan struct{}
-	done       chan struct{}
-	closeOnce  sync.Once
-	mu         sync.RWMutex
-	results    map[domain.ID]reconcile.SetupResult
+	ctx              context.Context
+	cancel           context.CancelFunc
+	store            *state.Store
+	setup            SetupRunner
+	uninstall        UninstallRunner
+	newID            func() domain.ID
+	now              func() time.Time
+	reconciler       *reconcile.MaintenanceReconciler
+	wake             chan struct{}
+	done             chan struct{}
+	closeOnce        sync.Once
+	mu               sync.RWMutex
+	setupResults     map[domain.ID]reconcile.SetupResult
+	uninstallResults map[domain.ID]reconcile.UninstallResult
 }
 
 func NewMaintenanceService(options MaintenanceServiceOptions) (*MaintenanceService, error) {
-	if options.Store == nil || options.Setup == nil || options.Drain == nil {
-		return nil, errors.New("maintenance store, setup reconciler, and environment drain are required")
+	if options.Store == nil || (options.Setup == nil && options.Uninstall == nil) || options.Drain == nil {
+		return nil, errors.New("maintenance store, at least one maintenance reconciler, and environment drain are required")
 	}
 	if options.Context == nil {
 		options.Context = context.Background()
@@ -56,20 +63,36 @@ func NewMaintenanceService(options MaintenanceServiceOptions) (*MaintenanceServi
 	}
 	ctx, cancel := context.WithCancel(options.Context)
 	service := &MaintenanceService{
-		ctx: ctx, cancel: cancel, store: options.Store, setup: options.Setup,
-		newID: options.NewID, now: options.Now, wake: make(chan struct{}, 1), done: make(chan struct{}), results: make(map[domain.ID]reconcile.SetupResult),
+		ctx: ctx, cancel: cancel, store: options.Store, setup: options.Setup, uninstall: options.Uninstall,
+		newID: options.NewID, now: options.Now, wake: make(chan struct{}, 1), done: make(chan struct{}), setupResults: make(map[domain.ID]reconcile.SetupResult), uninstallResults: make(map[domain.ID]reconcile.UninstallResult),
 	}
 	maintenance, err := reconcile.NewMaintenanceReconciler(reconcile.MaintenanceOptions{
-		Queue: setupMaintenanceQueue{Store: options.Store}, Drain: options.Drain, Now: options.Now,
+		Queue: options.Store, Drain: options.Drain, Now: options.Now,
 		Apply: func(ctx context.Context, operation domain.Operation) error {
-			if operation.Action != domain.OperationActionSetup {
+			switch operation.Action {
+			case domain.OperationActionSetup:
+				if service.setup == nil {
+					return errors.New("setup reconciler is unavailable")
+				}
+				result, err := service.setup.Setup(ctx, operation.ID)
+				resultErr := service.store.SaveMaintenanceResult(ctx, operation.ID, result)
+				service.mu.Lock()
+				service.setupResults[operation.ID] = result
+				service.mu.Unlock()
+				return errors.Join(err, resultErr)
+			case domain.OperationActionUninstall:
+				if service.uninstall == nil {
+					return errors.New("uninstall reconciler is unavailable")
+				}
+				result, err := service.uninstall.Uninstall(ctx, operation.ID)
+				resultErr := service.store.SaveMaintenanceResult(ctx, operation.ID, result)
+				service.mu.Lock()
+				service.uninstallResults[operation.ID] = result
+				service.mu.Unlock()
+				return errors.Join(err, resultErr)
+			default:
 				return state.ErrOperationNotNext
 			}
-			result, err := service.setup.Setup(ctx, operation.ID)
-			service.mu.Lock()
-			service.results[operation.ID] = result
-			service.mu.Unlock()
-			return err
 		},
 	})
 	if err != nil {
@@ -80,21 +103,6 @@ func NewMaintenanceService(options MaintenanceServiceOptions) (*MaintenanceServi
 	go service.run()
 	service.notify()
 	return service, nil
-}
-
-type setupMaintenanceQueue struct {
-	*state.Store
-}
-
-func (queue setupMaintenanceQueue) NextMaintenanceOperation(ctx context.Context) (domain.Operation, error) {
-	operation, err := queue.Store.NextMaintenanceOperation(ctx)
-	if err != nil {
-		return domain.Operation{}, err
-	}
-	if operation.Action != domain.OperationActionSetup {
-		return domain.Operation{}, sql.ErrNoRows
-	}
-	return operation, nil
 }
 
 func (service *MaintenanceService) Close() {
@@ -124,8 +132,23 @@ func (service *MaintenanceService) PreviewSetup(ctx context.Context) (SetupPrevi
 	return SetupPreviewResponse{Checks: result.Checks, Changes: changes}, nil
 }
 
+func (service *MaintenanceService) SubmitUninstall(ctx context.Context, request UninstallRequest) (OperationAcceptedResponse, error) {
+	if service == nil || service.store == nil || service.uninstall == nil {
+		return OperationAcceptedResponse{}, errors.New("uninstall service is unavailable")
+	}
+	accepted, err := service.store.SubmitUninstall(ctx, state.MaintenanceSubmission{OperationID: service.newID(), RequestID: domain.ID(request.RequestID), CreatedAt: service.now().UTC()})
+	if errors.Is(err, state.ErrRequestIDConflict) {
+		return OperationAcceptedResponse{}, domain.WrapProblem(err, domain.ErrorCodeRequestIDConflict, "The request ID was already used for another operation.", request.RequestID, "Use a new request ID and retry uninstall.", nil)
+	}
+	if err != nil {
+		return OperationAcceptedResponse{}, err
+	}
+	service.notify()
+	return OperationAcceptedResponse{OperationID: string(accepted.Operation.ID), Status: accepted.Operation.Status}, nil
+}
+
 func (service *MaintenanceService) SubmitSetup(ctx context.Context, request SetupRequest) (OperationAcceptedResponse, error) {
-	if service == nil || service.store == nil {
+	if service == nil || service.store == nil || service.setup == nil {
 		return OperationAcceptedResponse{}, errors.New("setup service is unavailable")
 	}
 	accepted, err := service.store.SubmitSetup(ctx, state.MaintenanceSubmission{
@@ -152,25 +175,42 @@ func (service *MaintenanceService) Operation(ctx context.Context, operationID st
 	if err != nil {
 		return OperationResponse{}, err
 	}
-	if operation.Action != domain.OperationActionSetup {
-		return OperationResponse{}, domain.NewProblem(domain.ErrorCodeNotFound, "The setup operation is not tracked.", operationID, "Use a setup operation ID returned by Codock.", nil)
+	if operation.Action != domain.OperationActionSetup && operation.Action != domain.OperationActionUninstall {
+		return OperationResponse{}, domain.NewProblem(domain.ErrorCodeNotFound, "The maintenance operation is not tracked.", operationID, "Use a setup or uninstall operation ID returned by Codock.", nil)
 	}
 	response := OperationResponse{ID: string(operation.ID), Action: operation.Action, Status: operation.Status, Phase: operation.Phase}
 	if operation.Status != domain.OperationStatusSucceeded && operation.Status != domain.OperationStatusFailed {
 		return response, nil
 	}
 	service.mu.RLock()
-	result, exists := service.results[operation.ID]
-	service.mu.RUnlock()
-	if !exists {
-		result = reconcile.SetupResult{Status: reconcile.SetupStatusReady, Checks: []reconcile.SetupCheck{}, Changes: []reconcile.SetupChange{}}
-		if operation.Status == domain.OperationStatusFailed {
-			result.Status = reconcile.SetupStatusFailed
+	if operation.Action == domain.OperationActionSetup {
+		result, exists := service.setupResults[operation.ID]
+		service.mu.RUnlock()
+		if !exists {
+			if err := service.store.MaintenanceResult(ctx, operation.ID, &result); errors.Is(err, sql.ErrNoRows) {
+				result = reconcile.SetupResult{Status: reconcile.SetupStatusReady, Checks: []reconcile.SetupCheck{}, Changes: []reconcile.SetupChange{}}
+				if operation.Status == domain.OperationStatusFailed {
+					result.Status = reconcile.SetupStatusFailed
+				}
+			} else if err != nil {
+				return OperationResponse{}, err
+			}
 		}
+		response.Result = &OperationResult{Setup: &SetupResponse{Status: result.Status, Checks: result.Checks, Changes: result.Changes}}
+	} else {
+		result, exists := service.uninstallResults[operation.ID]
+		service.mu.RUnlock()
+		if !exists {
+			if err := service.store.MaintenanceResult(ctx, operation.ID, &result); errors.Is(err, sql.ErrNoRows) {
+				result = reconcile.UninstallResult{Status: reconcile.UninstallStatusRemoved, Removed: []string{}, ResidualActions: []reconcile.ResidualAction{}, PreservedProjectData: []string{}}
+			} else if err != nil {
+				return OperationResponse{}, err
+			}
+		}
+		response.Result = &OperationResult{Uninstall: &UninstallResponse{Status: result.Status, Removed: result.Removed, ResidualActions: result.ResidualActions, PreservedProjectData: result.PreservedProjectData}}
 	}
-	response.Result = &OperationResult{Setup: &SetupResponse{Status: result.Status, Checks: result.Checks, Changes: result.Changes}}
 	if operation.Status == domain.OperationStatusFailed {
-		response.Problem = operationProblem(operation.LastErrorCode, operation.LastErrorMessage, "setup")
+		response.Problem = operationProblem(operation.LastErrorCode, operation.LastErrorMessage, string(operation.Action))
 	}
 	return response, nil
 }
