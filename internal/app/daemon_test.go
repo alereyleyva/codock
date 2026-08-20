@@ -25,19 +25,25 @@ func TestDaemonDoctorUsesHostHealthHooks(t *testing.T) {
 	host := &diagnosticHost{UnavailableHostRuntime: reconcile.NewUnavailableHostRuntime(errors.New("unavailable"))}
 	runner := daemonDoctorRunner(platform.Paths{}, host, nil)
 	for _, check := range runner.Checks {
-		if check.Name() == "gateway" || check.Name() == "tcp_forwarding" {
+		if check.Name() == "loopback_range" || check.Name() == "gateway" || check.Name() == "tcp_forwarding" {
 			_ = check.Run(context.Background())
 		}
 	}
-	if host.gatewayChecks != 1 || host.tcpChecks != 1 {
-		t.Fatalf("host health checks = gateway:%d TCP:%d, want 1 each", host.gatewayChecks, host.tcpChecks)
+	if host.loopbackChecks != 1 || host.gatewayChecks != 1 || host.tcpChecks != 1 {
+		t.Fatalf("host health checks = loopback:%d gateway:%d TCP:%d, want 1 each", host.loopbackChecks, host.gatewayChecks, host.tcpChecks)
 	}
 }
 
 type diagnosticHost struct {
 	*reconcile.UnavailableHostRuntime
-	gatewayChecks int
-	tcpChecks     int
+	loopbackChecks int
+	gatewayChecks  int
+	tcpChecks      int
+}
+
+func (host *diagnosticHost) LoopbackHealth(context.Context) error {
+	host.loopbackChecks++
+	return errors.New("loopback unhealthy")
 }
 
 func (host *diagnosticHost) GatewayHealth(context.Context) error {

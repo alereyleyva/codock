@@ -277,6 +277,23 @@ func (controller *HostRuntimeController) TCPHealth(ctx context.Context) error {
 	return controller.active.host.TCPHealth(ctx)
 }
 
+func (controller *HostRuntimeController) LoopbackHealth(ctx context.Context) error {
+	controller.mu.RLock()
+	defer controller.mu.RUnlock()
+	if controller.active == nil {
+		return controller.unavailableProblem()
+	}
+	if controller.options.GOOS == "darwin" {
+		_, err := controller.active.helper.InspectInstallation(ctx)
+		return err
+	}
+	listener, err := net.Listen("tcp4", "127.80.255.254:0")
+	if err != nil {
+		return err
+	}
+	return listener.Close()
+}
+
 func (controller *HostRuntimeController) HelperHealth(ctx context.Context) error {
 	controller.mu.RLock()
 	defer controller.mu.RUnlock()

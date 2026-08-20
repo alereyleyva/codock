@@ -238,6 +238,9 @@ func daemonDoctorRunner(paths platform.Paths, hostRuntime reconcile.HostRuntime,
 	boundaries.RetainedRoots = operations.DiagnosticRetainedRoots
 	boundaries.Endpoints = operations.DiagnosticEndpoints
 	boundaries.Resolver = operations.DiagnosticResolver
+	if health, available := hostRuntime.(interface{ LoopbackHealth(context.Context) error }); available {
+		boundaries.Loopback = health.LoopbackHealth
+	}
 	if health, available := hostRuntime.(reconcile.HostHealth); available {
 		boundaries.Gateway = health.GatewayHealth
 		boundaries.TCP = health.TCPHealth
