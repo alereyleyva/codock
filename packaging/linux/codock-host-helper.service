@@ -1,0 +1,17 @@
+[Unit]
+Description=Codock privileged host helper
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/codock-host-helper serve
+Restart=on-failure
+RestartSec=2s
+RuntimeDirectory=codock
+RuntimeDirectoryMode=0755
+StateDirectory=codock
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
