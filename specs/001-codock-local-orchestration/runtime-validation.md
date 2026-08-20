@@ -433,6 +433,51 @@ go test -race ./... -count=1                                        PASS
 go vet ./...                                                        PASS
 ```
 
+## 2026-08-20 Command Performance
+
+Host: Apple M4 Pro, macOS 26.5.2 arm64, 14 logical CPUs, 24 GB RAM, and Go 1.26.6.
+This host does not match the SC-007 release-reference configuration of four logical CPUs and 8 GB available memory.
+
+The fixture contains one tracked project, 10 active environments, and 100 available TCP endpoints in SQLite.
+Each timed trial starts a fresh test subprocess, performs the daemon handshake over a Unix socket, runs the CLI command, and ends after complete JSON output.
+The doctor fixture runs 17 independent local probes with 125 ms latency each so scheduling cost remains visible and repeatable without relying on the host's current Docker state.
+
+| Command | Trials | Under 2 seconds | Minimum | p50 | p95 | p99 | Maximum |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ps --json` | 100 | 100 | 26.126 ms | 27.108 ms | 29.419 ms | 30.281 ms | 30.623 ms |
+| `endpoint endpoint-00 --format json` | 100 | 100 | 25.800 ms | 27.062 ms | 31.602 ms | 32.877 ms | 34.485 ms |
+| `doctor --json` | 100 | 100 | 154.251 ms | 164.989 ms | 171.501 ms | 173.915 ms | 175.516 ms |
+
+Before optimization, one in-process command benchmark took 1.069 ms for `ps`, 0.585 ms for `endpoint`, and 2.142 seconds for `doctor`.
+The query and daemon serialization paths were already well below the limit, so they were left unchanged.
+Running independent diagnostic checks concurrently reduced the comparable 10-iteration doctor mean to 126.421 ms while preserving report order.
+
+The process-level benchmark ran each command 100 times:
+
+```text
+BenchmarkCommands/ps-14             100    29.339303 ms/op
+BenchmarkCommands/endpoint-14       100    28.585200 ms/op
+BenchmarkCommands/doctor-14         100   156.883574 ms/op
+```
+
+Commands and outcomes:
+
+```text
+go test ./test/performance -run '^TestCommandLatencyDistributions$' \
+  -count=1 -v                                                   PASS, 100/100 each under 2s
+go test ./test/performance -run '^$' -bench '^BenchmarkCommands$' \
+  -benchtime=100x -count=1                                     PASS
+go test -race ./internal/diagnostics -count=10                 PASS
+go test ./... -count=1                                         PASS
+go test -race ./... -count=1                                   PASS; timing distribution skipped under race instrumentation
+go vet ./...                                                   PASS
+```
+
+The first full race run timed out after four minutes while executing the 300 race-instrumented timing subprocesses.
+Timing under race instrumentation is not valid performance evidence, so the distribution test now skips under `-race`; fixture shape, complete command output, helper subprocess, and concurrent diagnostics still run in the race suite.
+T149 and T150 remain open in `tasks.md` because this is not the required four-core, 8-GB release-reference host.
+The test subprocess is also larger than the release CLI binary, so its startup measurement is conservative but not a substitute for the release-host run.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

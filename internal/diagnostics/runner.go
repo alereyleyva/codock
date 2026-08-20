@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -39,16 +40,32 @@ func NewRunner(checks ...Check) *Runner {
 }
 
 func (runner *Runner) Run(ctx context.Context) Report {
-	report := Report{Status: StatusOK, Checks: make([]Result, 0, len(runner.Checks))}
 	now := runner.Now
 	if now == nil {
 		now = time.Now
 	}
-	for _, check := range runner.Checks {
-		startedAt := now()
-		result := check.Run(ctx)
-		result.DurationMS = max(0, now().Sub(startedAt).Milliseconds())
-		report.Checks = append(report.Checks, result)
+	var clockMu sync.Mutex
+	readTime := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now()
+	}
+	results := make([]Result, len(runner.Checks))
+	var wait sync.WaitGroup
+	for index, check := range runner.Checks {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			startedAt := readTime()
+			result := check.Run(ctx)
+			result.DurationMS = max(0, readTime().Sub(startedAt).Milliseconds())
+			results[index] = result
+		}()
+	}
+	wait.Wait()
+
+	report := Report{Status: StatusOK, Checks: results}
+	for _, result := range results {
 		switch result.Status {
 		case StatusFailed:
 			report.Status = StatusFailed

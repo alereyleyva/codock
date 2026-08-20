@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -31,8 +32,8 @@ func TestRunnerPreservesCheckOrderTimingAndAggregateStatus(t *testing.T) {
 		if report.Checks[index].Name != want {
 			t.Fatalf("checks[%d].name = %q, want %q", index, report.Checks[index].Name, want)
 		}
-		if report.Checks[index].DurationMS != 2 {
-			t.Fatalf("checks[%d].duration_ms = %d, want 2", index, report.Checks[index].DurationMS)
+		if report.Checks[index].DurationMS < 2 {
+			t.Fatalf("checks[%d].duration_ms = %d, want at least 2", index, report.Checks[index].DurationMS)
 		}
 	}
 	if report.Checks[1].Confidence != ConfidenceSuspected {
@@ -46,5 +47,37 @@ func TestRunnerTreatsWarningsAsNonFailing(t *testing.T) {
 	}))
 	if got := runner.Run(context.Background()).Status; got != StatusWarning {
 		t.Fatalf("status = %q, want warning", got)
+	}
+}
+
+func TestRunnerRunsIndependentChecksConcurrently(t *testing.T) {
+	var active atomic.Int64
+	var maximum atomic.Int64
+	checks := make([]Check, 4)
+	for index := range checks {
+		checks[index] = CheckFunc("check", func(context.Context) Result {
+			current := active.Add(1)
+			for {
+				observed := maximum.Load()
+				if current <= observed || maximum.CompareAndSwap(observed, current) {
+					break
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			active.Add(-1)
+			return OK("check", "resource", "available")
+		})
+	}
+
+	startedAt := time.Now()
+	report := NewRunner(checks...).Run(context.Background())
+	if elapsed := time.Since(startedAt); elapsed >= 150*time.Millisecond {
+		t.Fatalf("elapsed = %s, want concurrent completion under 150ms", elapsed)
+	}
+	if maximum.Load() < 2 {
+		t.Fatalf("maximum concurrent checks = %d, want at least 2", maximum.Load())
+	}
+	if len(report.Checks) != len(checks) {
+		t.Fatalf("checks = %d, want %d", len(report.Checks), len(checks))
 	}
 }
