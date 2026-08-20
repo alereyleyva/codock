@@ -14,12 +14,17 @@ import (
 	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/logging"
 	darwinplatform "github.com/alereyleyva/codock/internal/platform/darwin"
+	linuxplatform "github.com/alereyleyva/codock/internal/platform/linux"
 )
 
 type daemonRunner func(context.Context, app.DaemonOptions) error
 
-type daemonService interface {
+type darwinDaemonService interface {
 	Install(context.Context) (darwinplatform.ServiceMode, error)
+}
+
+type linuxDaemonService interface {
+	Install(context.Context) (linuxplatform.ServiceMode, error)
 }
 
 type daemonDependencies struct {
@@ -28,7 +33,9 @@ type daemonDependencies struct {
 	userHomeDir      func() (string, error)
 	uid              func() int
 	executablePath   func() (string, error)
-	newDarwinService func(darwinplatform.ServiceOptions) (daemonService, error)
+	lookupEnv        func(string) (string, bool)
+	newDarwinService func(darwinplatform.ServiceOptions) (darwinDaemonService, error)
+	newLinuxService  func(linuxplatform.ServiceOptions) (linuxDaemonService, error)
 }
 
 func productionDaemonDependencies() daemonDependencies {
@@ -38,8 +45,12 @@ func productionDaemonDependencies() daemonDependencies {
 		userHomeDir:    os.UserHomeDir,
 		uid:            os.Getuid,
 		executablePath: os.Executable,
-		newDarwinService: func(options darwinplatform.ServiceOptions) (daemonService, error) {
+		lookupEnv:      os.LookupEnv,
+		newDarwinService: func(options darwinplatform.ServiceOptions) (darwinDaemonService, error) {
 			return darwinplatform.NewService(options)
+		},
+		newLinuxService: func(options linuxplatform.ServiceOptions) (linuxDaemonService, error) {
+			return linuxplatform.NewService(options)
 		},
 	}
 }
@@ -54,7 +65,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dependenc
 			_, _ = fmt.Fprintf(stderr, "codock daemon install failed: %s\n", logging.Redact(err.Error()))
 			return 1
 		}
-		_, _ = fmt.Fprintln(stdout, "Codock daemon installed and started with launchd.")
+		manager := "launchd"
+		if dependencies.goos == "linux" {
+			manager = "systemd"
+		}
+		_, _ = fmt.Fprintf(stdout, "Codock daemon installed and started with %s.\n", manager)
 		return 0
 	}
 	if dependencies.runDaemon == nil {
@@ -70,10 +85,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dependenc
 }
 
 func installDaemon(ctx context.Context, dependencies daemonDependencies) error {
-	if dependencies.goos != "darwin" {
-		return fmt.Errorf("codock daemon install is unsupported on %s; macOS is required", dependencies.goos)
+	if dependencies.goos != "darwin" && dependencies.goos != "linux" {
+		return fmt.Errorf("codock daemon install is unsupported on %s; macOS and Linux are required", dependencies.goos)
 	}
-	if dependencies.uid == nil || dependencies.userHomeDir == nil || dependencies.executablePath == nil || dependencies.newDarwinService == nil {
+	if dependencies.uid == nil || dependencies.userHomeDir == nil || dependencies.executablePath == nil {
 		return errors.New("daemon installation dependencies are unavailable")
 	}
 	uid := dependencies.uid()
@@ -91,20 +106,44 @@ func installDaemon(ctx context.Context, dependencies daemonDependencies) error {
 	if !filepath.IsAbs(executablePath) || filepath.Clean(executablePath) != executablePath || strings.IndexFunc(executablePath, unicode.IsControl) >= 0 {
 		return errors.New("current executable must be a clean absolute path without control characters")
 	}
-	service, err := dependencies.newDarwinService(darwinplatform.ServiceOptions{
+	if dependencies.goos == "darwin" {
+		if dependencies.newDarwinService == nil {
+			return errors.New("daemon installation dependencies are unavailable")
+		}
+		service, err := dependencies.newDarwinService(darwinplatform.ServiceOptions{
+			HomeDir:        homeDir,
+			UID:            uid,
+			ExecutablePath: executablePath,
+		})
+		if err != nil {
+			return fmt.Errorf("configure current user's LaunchAgent: %w", err)
+		}
+		mode, err := service.Install(ctx)
+		if err != nil {
+			return err
+		}
+		if mode != darwinplatform.LaunchAgentMode {
+			return errors.New("current user's GUI launchd domain is unavailable; log in to a macOS GUI session and retry")
+		}
+		return nil
+	}
+	if dependencies.lookupEnv == nil || dependencies.newLinuxService == nil {
+		return errors.New("daemon installation dependencies are unavailable")
+	}
+	service, err := dependencies.newLinuxService(linuxplatform.ServiceOptions{
 		HomeDir:        homeDir,
-		UID:            uid,
 		ExecutablePath: executablePath,
+		LookupEnv:      dependencies.lookupEnv,
 	})
 	if err != nil {
-		return fmt.Errorf("configure current user's LaunchAgent: %w", err)
+		return fmt.Errorf("configure current user's systemd service: %w", err)
 	}
 	mode, err := service.Install(ctx)
 	if err != nil {
 		return err
 	}
-	if mode != darwinplatform.LaunchAgentMode {
-		return errors.New("current user's GUI launchd domain is unavailable; log in to a macOS GUI session and retry")
+	if mode != linuxplatform.SystemdUserMode {
+		return errors.New("current user's systemd user manager is unavailable; verify `systemctl --user show-environment` works in a logged-in user session and retry")
 	}
 	return nil
 }

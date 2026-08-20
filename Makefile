@@ -2,7 +2,7 @@ GO ?= go
 GOFLAGS ?=
 BIN_DIR ?= bin
 
-.PHONY: build install-development-macos test unit race integration e2e fuzz vuln fmt vet clean
+.PHONY: build install-development-macos install-development-linux test unit race integration e2e fuzz vuln fmt vet clean
 
 build:
 	mkdir -p $(BIN_DIR)
@@ -11,6 +11,9 @@ build:
 
 install-development-macos:
 	./scripts/install-development-macos.sh
+
+install-development-linux:
+	./scripts/install-development-linux.sh
 
 test: unit
 
