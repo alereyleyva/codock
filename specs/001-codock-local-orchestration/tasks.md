@@ -257,15 +257,15 @@ description: "Implementation tasks for Codock local orchestration"
 
 ### Validation Spikes and Tests
 
-- [ ] T128 [P] [US6] Build and run package-trust, administrator-enrollment, peer-authentication, descriptor-passing, hosts transaction, interrupted setup, and uninstall spikes in test/integration/host_helper_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
+- [X] T128 [P] [US6] Build and run package-trust, administrator-enrollment, peer-authentication, descriptor-passing, hosts transaction, interrupted setup, and uninstall spikes in test/integration/host_helper_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [ ] T129 [P] [US6] Build and run external-peer LAN, VPN-warning, restricted-Docker, and offline-operation spikes in test/integration/security_spike_test.go and record results in specs/001-codock-local-orchestration/runtime-validation.md
 - [X] T130 [P] [US6] Write helper enrollment, installed-artifact trust, authorized UID, CIDR replacement refusal, and bootstrap argument contract tests in test/contract/host_helper_enroll_test.go
 - [X] T131 [P] [US6] Write setup and uninstall CLI/daemon contract tests for idempotency, maintenance ordering, mutation-intake closure, residual conflicts, and JSON output in test/contract/setup_uninstall_test.go
-- [ ] T132 [P] [US6] Write cross-account daemon socket, state file, helper API, receipt, and generated-artifact permission tests in test/integration/local_user_security_test.go
-- [ ] T133 [P] [US6] Write hostile manifest path, shell metacharacter, option injection, symlink swap, oversized input, and control-character tests in test/integration/project_input_security_test.go
-- [ ] T134 [P] [US6] Write credential canary tests across Compose capture, state, artifacts, output, diagnostics, and logs in test/integration/credential_safety_test.go
-- [ ] T135 [P] [US6] Write no-Docker-socket-injection, standard Docker inspection, offline operation, and no-telemetry tests in test/e2e/adoption_security_test.go
-- [ ] T136 [P] [US6] Write repeated setup, interrupted uninstall, modified-host-artifact, data preservation, ordinary Compose, and non-default `-p` escape-hatch E2E tests in test/e2e/uninstall_test.go
+- [X] T132 [P] [US6] Write cross-account daemon socket, state file, helper API, receipt, and generated-artifact permission tests in test/integration/local_user_security_test.go
+- [X] T133 [P] [US6] Write hostile manifest path, shell metacharacter, option injection, symlink swap, oversized input, and control-character tests in test/integration/project_input_security_test.go
+- [X] T134 [P] [US6] Write credential canary tests across Compose capture, state, artifacts, output, diagnostics, and logs in test/integration/credential_safety_test.go
+- [X] T135 [P] [US6] Write no-Docker-socket-injection, standard Docker inspection, offline operation, and no-telemetry tests in test/e2e/adoption_security_test.go
+- [X] T136 [P] [US6] Write repeated setup, interrupted uninstall, modified-host-artifact, data preservation, ordinary Compose, and non-default `-p` escape-hatch E2E tests in test/e2e/uninstall_test.go
 
 ### Implementation
 

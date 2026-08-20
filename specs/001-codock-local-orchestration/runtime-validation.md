@@ -343,6 +343,96 @@ The injected Docker boundary still ran and verified the required failed status, 
 One aggregate unit attempt also stalled while entering the existing untagged gateway integration package.
 That package passed alone in 0.546 seconds, and the full unit command then passed on a clean rerun.
 
+## 2026-08-20 US6 Host Helper And Local User Security Slice
+
+Host: macOS 26.5.2 arm64 with Go 1.26.6.
+All host files and sockets used isolated roots under the test temporary directory or `/tmp`.
+The tests did not change `/etc/hosts`, loopback aliases, system services, privileged ports, or installed helper files.
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T128 host-helper spikes | PASS IN TEMP ROOTS | Fixed-path signer trust and rejection, administrator-only enrollment and replacement refusal, subprocess peer rejection, Unix descriptor passing to a live high-port listener, 19 atomic hosts replacements with concurrent reads, restart resumption, and receipt-backed uninstall passed under `-race`. The loopback command runner was isolated, so no host alias changed. |
+| T132 local-user security | PASS WITH CROSS-UID GATE | Daemon and helper sockets were `0600`; state and receipt files, the database lock, and the generated override were `0600`; private state, runtime, and artifact directories were `0700`. Owner subprocesses reached both APIs. The current process was not root, so credential-switched UID 65534 file and socket denial checks did not run; they remain enabled for root release-host runs. |
+
+Commands and outcomes:
+
+```text
+go test -tags=integration ./test/integration \
+  -run '^Test(HostHelperSpike|LocalUserSecurity)' -count=1 -v          PASS, 1.140s
+go test -race -tags=integration ./test/integration \
+  -run '^Test(HostHelperSpike|LocalUserSecurity)' -count=1 -v          PASS, 6.044s
+go test -race ./... -count=1                                          PASS
+go vet -tags=integration ./test/integration                           PASS
+```
+
+The focused runs executed all host-helper scenarios and the owner-side permission checks.
+They also executed peer rejection in a subprocess after broadening the test socket mode, which verifies credential checks independently of filesystem access.
+Actual cross-account filesystem and private-socket denial needs a root test runner that can set subprocess credentials.
+
+## 2026-08-20 US6 Adoption And Uninstall Slice
+
+Host: macOS arm64 with OrbStack Engine 29.4.0 and Docker Compose 5.1.2.
+Docker and Compose operations used real resources.
+Resolver, listener, gateway, setup, and uninstall host operations used injected temporary-directory adapters.
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T129 security spikes | PARTIAL, EXTERNAL PEER BLOCKED | Injected VPN overlap and rootless Docker checks returned actionable warnings with confidence. A cached BusyBox container ran with `--network none` and made no request to the rejecting proxy. The external-peer test started a wildcard control listener and a loopback-only listener, but an OrbStack container could not reach the wildcard listener through the host LAN address. The test skipped before testing the loopback listener because refusal without a reachable control is not isolation evidence. |
+| T135 adoption security | PASS WITH INJECTED HOST OPERATIONS | With fixture images preinstalled and outbound HTTP, HTTPS, and standard proxy traffic sent to a rejecting local proxy, real Compose up, ps, endpoint, down, and re-up succeeded. The proxy observed no request. Standard `docker ps`, `docker inspect`, and `docker logs` found all four managed containers. Container mounts had no Docker socket or `/run/docker` control path, and container environments had no `DOCKER_HOST`. |
+| T136 setup and uninstall | PASS WITH INJECTED HOST OPERATIONS AND REAL COMPOSE | Repeated filesystem-backed setup returned `unchanged` for all four steps. Uninstall resumed after an injected helper interruption, removed the digest-matching artifact, retained and reported modified generated and host artifacts, and preserved project data. A real Codock up/down created and retained a named volume; ordinary `docker compose -p escape-hatch` then started the unchanged source project, read the retained marker, and served the expected response. |
+| T148 release-target run | PARTIAL, TASK OPEN | The focused setup, security, offline, uninstall, inspection, and ordinary-Compose suites passed on this macOS arm64 OrbStack host. No Docker Desktop or native Linux release target was available, so the release matrix requirement remains open. |
+
+Commands and outcomes:
+
+```text
+go test -tags=integration ./test/integration \
+  -run '^TestSecuritySpike' -count=1 -v                         PASS with external-peer skip, 4.275s
+go test -race -tags=integration ./test/integration \
+  -run '^TestSecuritySpike' -count=1 -v                         PASS with external-peer skip, 2.321s
+go test -tags=e2e ./test/e2e \
+  -run '^TestAdoptionSecurityUsesOrdinaryDockerWithoutSocketInjectionOrTelemetry$' \
+  -count=1 -v                                                   PASS, 32.486s
+go test -tags=e2e ./test/e2e \
+  -run '^Test(RepeatedSetupConvergesThroughInjectedHostOperations|InterruptedUninstallPreservesModifiedArtifactsAndProjectData|OrdinaryComposeWithRecordedProjectNamePreservesCodockData)$' \
+  -count=1                                                      PASS, 25.273s
+go test -race -tags=e2e ./test/e2e \
+  -run '^Test(AdoptionSecurityUsesOrdinaryDockerWithoutSocketInjectionOrTelemetry|RepeatedSetupConvergesThroughInjectedHostOperations|InterruptedUninstallPreservesModifiedArtifactsAndProjectData|OrdinaryComposeWithRecordedProjectNamePreservesCodockData)$' \
+  -count=1                                                      PASS, 59.520s
+go test ./... -count=1                                          PASS
+go vet ./...                                                    PASS
+```
+
+The proxy test covers clients that honor the standard proxy environment.
+It is not packet-capture evidence and the host network was not physically disconnected.
+External-peer LAN validation still needs a physical peer or a Linux network namespace with a working positive control.
+
+## 2026-08-20 US6 Project Input And Credential Safety Slice
+
+| Task | Result | Current-host evidence |
+|---|---|---|
+| T133 hostile project input | PASS | Integration tests rejected escaping, dynamic, oversized, control-character, and symlinked inputs. Shell metacharacter and option-like filenames reached Compose only through absolute private FIFO arguments, and a source-to-symlink swap failed the digest recheck. |
+| T134 credential safety | PASS | A Compose stderr canary was redacted. Compose credentials remained out of SQLite, generated overrides, endpoint output, doctor responses, and structured logs. Credential-shaped resource metadata was rejected, while persisted status and failure text was redacted. |
+
+The tests exposed three leaks before passing.
+Manifest loading followed a symlink and reconciliation performed an unbounded preliminary manifest read.
+Compose capture retained raw subprocess stderr, and low-level state writes accepted credential-bearing metadata and free-form status text.
+Manifest snapshots now use bounded no-follow reads, Compose capture redacts stderr, and state rejects or redacts credential-bearing values at the persistence boundary.
+
+Commands and outcomes:
+
+```text
+go test ./... -count=1                                               PASS
+go test ./test/contract -count=1                                    PASS
+go test -tags=integration ./test/integration \
+  -run 'TestHostileManifestInputsAreRejected|TestManifestLoadRefusesSymbolicLinks|TestComposeControlPathsCannotInjectOptionsOrShellCommands|TestComposeCaptureRejectsSymlinkSwapOversizeAndControlPaths|TestCredentialCanary' \
+  -count=1                                                          PASS
+go test -race -tags=integration ./test/integration \
+  -run 'TestHostileManifestInputsAreRejected|TestManifestLoadRefusesSymbolicLinks|TestComposeControlPathsCannotInjectOptionsOrShellCommands|TestComposeCaptureRejectsSymlinkSwapOversizeAndControlPaths|TestCredentialCanary' \
+  -count=1                                                          PASS, 5.522s
+go test -race ./... -count=1                                        PASS
+go vet ./...                                                        PASS
+```
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
