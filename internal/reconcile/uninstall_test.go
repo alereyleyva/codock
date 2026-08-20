@@ -112,6 +112,127 @@ func TestUninstallCanResumeAfterInterruption(t *testing.T) {
 	}
 }
 
+func TestUninstallUsesLatestGeneratedArtifactReceiptPerPath(t *testing.T) {
+	generatedRoot := t.TempDir()
+	artifactPath := filepath.Join(generatedRoot, "compose.yaml")
+	latestContents := []byte("latest")
+	if err := os.WriteFile(artifactPath, latestContents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDigest := sha256.Sum256([]byte("old"))
+	latestDigest := sha256.Sum256(latestContents)
+	result := runArtifactUninstall(t, generatedRoot, []domain.GeneratedArtifact{
+		generatedArtifact("old", "environment", artifactPath, oldDigest[:], 1),
+		generatedArtifact("latest", "environment", artifactPath, latestDigest[:], 2),
+	})
+	if result.Status != UninstallStatusRemoved || len(result.ResidualActions) != 0 || !reflect.DeepEqual(result.Removed, []string{artifactPath}) {
+		t.Fatalf("result = %#v", result)
+	}
+	if _, err := os.Lstat(artifactPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("latest artifact remains: %v", err)
+	}
+}
+
+func TestUninstallFailsClosedForConflictingLatestGeneratedArtifactReceipts(t *testing.T) {
+	tests := []struct {
+		name   string
+		second func(string, []byte) domain.GeneratedArtifact
+	}{
+		{
+			name: "digest",
+			second: func(path string, _ []byte) domain.GeneratedArtifact {
+				digest := sha256.Sum256([]byte("different"))
+				return generatedArtifact("second", "environment", path, digest[:], 2)
+			},
+		},
+		{
+			name: "ownership identity",
+			second: func(path string, digest []byte) domain.GeneratedArtifact {
+				return generatedArtifact("second", "other-environment", path, digest, 2)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			generatedRoot := t.TempDir()
+			artifactPath := filepath.Join(generatedRoot, "compose.yaml")
+			contents := []byte("latest")
+			if err := os.WriteFile(artifactPath, contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(contents)
+			result := runArtifactUninstall(t, generatedRoot, []domain.GeneratedArtifact{
+				generatedArtifact("first", "environment", artifactPath, digest[:], 2),
+				test.second(artifactPath, digest[:]),
+			})
+			if result.Status != UninstallStatusResidual || len(result.ResidualActions) != 1 || result.ResidualActions[0].Resource != artifactPath {
+				t.Fatalf("result = %#v", result)
+			}
+			if contents, err := os.ReadFile(artifactPath); err != nil || string(contents) != "latest" {
+				t.Fatalf("ambiguous artifact = %q, %v", contents, err)
+			}
+		})
+	}
+}
+
+func TestUninstallReportsAbsentDuplicateGeneratedArtifactPathOnce(t *testing.T) {
+	generatedRoot := t.TempDir()
+	artifactPath := filepath.Join(generatedRoot, "absent.yaml")
+	digest := sha256.Sum256([]byte("contents"))
+	result := runArtifactUninstall(t, generatedRoot, []domain.GeneratedArtifact{
+		generatedArtifact("old", "environment", artifactPath, digest[:], 1),
+		generatedArtifact("latest", "environment", artifactPath, digest[:], 2),
+	})
+	if result.Status != UninstallStatusRemoved || len(result.ResidualActions) != 0 || !reflect.DeepEqual(result.Removed, []string{artifactPath}) {
+		t.Fatalf("result = %#v", result)
+	}
+}
+
+func TestUninstallPreservesModifiedLatestGeneratedArtifact(t *testing.T) {
+	generatedRoot := t.TempDir()
+	artifactPath := filepath.Join(generatedRoot, "compose.yaml")
+	if err := os.WriteFile(artifactPath, []byte("modified"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDigest := sha256.Sum256([]byte("old"))
+	latestDigest := sha256.Sum256([]byte("latest"))
+	result := runArtifactUninstall(t, generatedRoot, []domain.GeneratedArtifact{
+		generatedArtifact("old", "environment", artifactPath, oldDigest[:], 1),
+		generatedArtifact("latest", "environment", artifactPath, latestDigest[:], 2),
+	})
+	if result.Status != UninstallStatusResidual || len(result.ResidualActions) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	if contents, err := os.ReadFile(artifactPath); err != nil || string(contents) != "modified" {
+		t.Fatalf("modified artifact = %q, %v", contents, err)
+	}
+}
+
+func runArtifactUninstall(t *testing.T, generatedRoot string, artifacts []domain.GeneratedArtifact) UninstallResult {
+	t.Helper()
+	reconciler, err := NewUninstallReconciler(UninstallOptions{
+		Runtime:       uninstallRuntimeStub{uninstall: func(context.Context) (HelperUninstallResult, error) { return HelperUninstallResult{}, nil }},
+		GeneratedRoot: generatedRoot,
+		Artifacts:     uninstallArtifactSourceStub{artifacts: artifacts},
+		ProjectData:   uninstallProjectDataStub{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := reconciler.Uninstall(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func generatedArtifact(id, environmentID, path string, digest []byte, generation int64) domain.GeneratedArtifact {
+	return domain.GeneratedArtifact{
+		ID: domain.ID(id), EnvironmentID: domain.ID(environmentID), Kind: domain.GeneratedArtifactKindComposeOverride,
+		Path: path, ContentDigest: digest, Generation: generation, CreatedAt: time.Now(),
+	}
+}
+
 type uninstallRuntimeStub struct {
 	uninstall func(context.Context) (HelperUninstallResult, error)
 }

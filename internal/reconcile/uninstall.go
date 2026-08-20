@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/alereyleyva/codock/internal/domain"
 )
@@ -90,7 +91,11 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 	if err != nil {
 		return result, fmt.Errorf("list generated artifacts: %w", err)
 	}
-	for _, artifact := range artifacts {
+	selectedArtifacts, ambiguousPaths := selectLatestGeneratedArtifacts(artifacts)
+	for _, path := range ambiguousPaths {
+		result.ResidualActions = append(result.ResidualActions, generatedArtifactResidual(path))
+	}
+	for _, artifact := range selectedArtifacts {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
@@ -101,10 +106,7 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 			return result, err
 		}
 		if err := CleanupGeneratedArtifacts(reconciler.generatedRoot, []domain.GeneratedArtifact{artifact}); err != nil {
-			result.ResidualActions = append(result.ResidualActions, ResidualAction{
-				Resource: artifact.Path, Message: "The generated artifact was modified or its ownership is ambiguous.",
-				Remediation: "Review the artifact and remove it manually if it still belongs to Codock.",
-			})
+			result.ResidualActions = append(result.ResidualActions, generatedArtifactResidual(artifact.Path))
 			continue
 		}
 		result.Removed = append(result.Removed, artifact.Path)
@@ -122,6 +124,56 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 		result.Status = UninstallStatusResidual
 	}
 	return result, nil
+}
+
+func selectLatestGeneratedArtifacts(artifacts []domain.GeneratedArtifact) ([]domain.GeneratedArtifact, []string) {
+	selected := make(map[string]domain.GeneratedArtifact)
+	ambiguous := make(map[string]bool)
+	for _, artifact := range artifacts {
+		if !filepath.IsAbs(artifact.Path) || filepath.Clean(artifact.Path) != artifact.Path {
+			ambiguous[artifact.Path] = true
+			continue
+		}
+		current, exists := selected[artifact.Path]
+		if !exists || artifact.Generation > current.Generation {
+			selected[artifact.Path] = artifact
+			ambiguous[artifact.Path] = artifact.Validate() != nil
+			continue
+		}
+		if artifact.Generation == current.Generation && (artifact.Validate() != nil || current.Validate() != nil || artifact.EnvironmentID != current.EnvironmentID || artifact.Kind != current.Kind || !equalDigest(artifact.ContentDigest, current.ContentDigest)) {
+			ambiguous[artifact.Path] = true
+		}
+	}
+	paths := make([]string, 0, len(selected))
+	for path := range selected {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	latest := make([]domain.GeneratedArtifact, 0, len(paths))
+	conflicts := make([]string, 0)
+	for _, path := range paths {
+		if ambiguous[path] {
+			conflicts = append(conflicts, path)
+			continue
+		}
+		latest = append(latest, selected[path])
+	}
+	for path, isAmbiguous := range ambiguous {
+		if isAmbiguous {
+			if _, exists := selected[path]; !exists {
+				conflicts = append(conflicts, path)
+			}
+		}
+	}
+	sort.Strings(conflicts)
+	return latest, conflicts
+}
+
+func generatedArtifactResidual(path string) ResidualAction {
+	return ResidualAction{
+		Resource: path, Message: "The generated artifact was modified or its ownership is ambiguous.",
+		Remediation: "Review the artifact and remove it manually if it still belongs to Codock.",
+	}
 }
 
 func removeEmptyGeneratedRoot(path string) error {
