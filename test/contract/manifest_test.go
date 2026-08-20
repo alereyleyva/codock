@@ -120,6 +120,11 @@ func TestManifestYAMLAndJSONSchemaParity(t *testing.T) {
 			yaml: "version: 1\nproject: payments\ncompose:\n  files: [config/../compose.yaml]\nendpoints:\n  web: {service: frontend, kind: http, target_port: 3000}\n",
 			json: `{"version":1,"project":"payments","compose":{"files":["config/../compose.yaml"]},"endpoints":{"web":{"service":"frontend","kind":"http","target_port":3000}}}`,
 		},
+		{
+			name: "dynamic Compose path",
+			yaml: "version: 1\nproject: payments\ncompose:\n  files: ['${COMPOSE_FILE}']\nendpoints:\n  web: {service: frontend, kind: http, target_port: 3000}\n",
+			json: `{"version":1,"project":"payments","compose":{"files":["${COMPOSE_FILE}"]},"endpoints":{"web":{"service":"frontend","kind":"http","target_port":3000}}}`,
+		},
 	}
 
 	for _, test := range tests {

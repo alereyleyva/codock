@@ -16,7 +16,7 @@ func (store *Store) CreateEnvironment(ctx context.Context, environment domain.En
 		return err
 	}
 	return store.exec(ctx, `INSERT INTO environments (id, project_id, name, installation_id, project_slug, compose_project_name, desired_state, desired_generation, latest_requested_generation, observed_generation, status, status_reason_code, status_message, last_reconciled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		environment.ID, environment.ProjectID, environment.Name, environment.InstallationID, environment.ProjectSlug, environment.ComposeProjectName, environment.DesiredState, environment.DesiredGeneration, environment.LatestRequestedGeneration, environment.ObservedGeneration, environment.Status, nullableString(string(environment.StatusReasonCode)), nullableString(environment.StatusMessage), nullableTime(environment.LastReconciledAt), encodeTime(environment.CreatedAt), encodeTime(environment.UpdatedAt))
+		environment.ID, environment.ProjectID, environment.Name, environment.InstallationID, environment.ProjectSlug, environment.ComposeProjectName, environment.DesiredState, environment.DesiredGeneration, environment.LatestRequestedGeneration, environment.ObservedGeneration, environment.Status, nullableString(string(environment.StatusReasonCode)), nullableString(credentialSafeStateText(environment.StatusMessage)), nullableTime(environment.LastReconciledAt), encodeTime(environment.CreatedAt), encodeTime(environment.UpdatedAt))
 }
 
 func (store *Store) Environment(ctx context.Context, id domain.ID) (domain.Environment, error) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -404,6 +405,11 @@ func staticPathList(raw any) ([]string, error) {
 func normalizeControlPath(base, path string) (string, error) {
 	if path == "" || filepath.IsAbs(path) || strings.Contains(path, "$") || strings.Contains(path, "\x00") {
 		return "", fmt.Errorf("%w: %q must be a static project-relative path", ErrControlPath, path)
+	}
+	for _, character := range path {
+		if unicode.IsControl(character) {
+			return "", fmt.Errorf("%w: %q contains a control character", ErrControlPath, path)
+		}
 	}
 	for _, component := range strings.FieldsFunc(filepath.ToSlash(path), func(character rune) bool { return character == '/' }) {
 		if component == ".." {

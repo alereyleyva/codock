@@ -125,12 +125,7 @@ func (adapter *ProductionAdapter) CompleteExternalPhase(ctx context.Context, req
 }
 
 func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) (Plan, error) {
-	manifestContents, err := os.ReadFile(request.ManifestPath)
-	if err != nil {
-		return Plan{}, err
-	}
-	manifestDigest := sha256.Sum256(manifestContents)
-	loaded, err := manifest.Load(request.ManifestPath)
+	loaded, manifestDigest, err := manifest.LoadSnapshot(request.ManifestPath)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -223,8 +218,8 @@ func (adapter *ProductionAdapter) Prepare(ctx context.Context, request Request) 
 		ExternalID: artifactPath, OwnershipToken: hex.EncodeToString(generated.Digest[:]), DesiredGeneration: request.Generation,
 		Metadata: map[string]any{"kind": "compose_override"}, CreatedAt: now, LastObservedAt: now,
 	})
-	currentManifest, err := os.ReadFile(request.ManifestPath)
-	if err != nil || sha256.Sum256(currentManifest) != manifestDigest {
+	_, currentManifestDigest, err := manifest.LoadSnapshot(request.ManifestPath)
+	if err != nil || currentManifestDigest != manifestDigest {
 		runtimeModel.Close()
 		return Plan{}, compose.ErrSourceChanged
 	}

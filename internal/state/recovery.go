@@ -123,7 +123,7 @@ func (store *Store) ScheduleOperationRetry(ctx context.Context, operationID doma
 	if nextAttemptAt.IsZero() {
 		return errors.New("retry timestamp is required")
 	}
-	return store.exec(ctx, `UPDATE operations SET phase = 'retry_wait', last_error_code = ?, last_error_message = ?, next_attempt_at = ? WHERE id = ? AND status = 'running'`, nullableString(code), nullableString(message), encodeTime(nextAttemptAt), operationID)
+	return store.exec(ctx, `UPDATE operations SET phase = 'retry_wait', last_error_code = ?, last_error_message = ?, next_attempt_at = ? WHERE id = ? AND status = 'running'`, nullableString(code), nullableString(credentialSafeStateText(message)), encodeTime(nextAttemptAt), operationID)
 }
 
 func (store *Store) FinishRecoveryOperation(ctx context.Context, operationID domain.ID, status domain.EnvironmentStatus, finishedAt time.Time) error {
@@ -168,6 +168,7 @@ func (store *Store) finishFailedRecoveryOperation(ctx context.Context, operation
 		if operation.Status != domain.OperationStatusRunning {
 			return ErrOperationNotNext
 		}
+		message = credentialSafeStateText(message)
 		if err := tx.exec(ctx, `UPDATE endpoints SET status = 'unavailable', reason_code = ?, reason_message = ?, updated_at = ? WHERE environment_id = ? AND status <> 'removed'`, code, message, encodeTime(finishedAt), operation.EnvironmentID); err != nil {
 			return err
 		}

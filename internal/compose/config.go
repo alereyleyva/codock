@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/alereyleyva/codock/internal/logging"
 )
 
 const MaxEnvironmentSecretBytes = 128 << 10
@@ -107,7 +109,7 @@ func CaptureCanonicalModel(ctx context.Context, request ConfigRequest) (*Model, 
 	defer clear(result.Stdout)
 	defer clear(result.Stderr)
 	if err != nil {
-		return nil, &ConfigError{Err: err, Stderr: append([]byte(nil), result.Stderr...)}
+		return nil, &ConfigError{Err: err, Stderr: []byte(logging.Redact(string(result.Stderr)))}
 	}
 	if err := request.Graph.Verify(); err != nil {
 		return nil, err

@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -468,15 +467,10 @@ func loadSubmittedProject(request UpRequest) (manifest.Discovery, manifest.Manif
 	if err != nil || !info.Mode().IsRegular() {
 		return manifest.Discovery{}, manifest.Manifest{}, nil, errors.New("manifest is not a regular file")
 	}
-	loaded, err := manifest.Load(request.ManifestPath)
+	loaded, digest, err := manifest.LoadSnapshot(request.ManifestPath)
 	if err != nil {
 		return manifest.Discovery{}, manifest.Manifest{}, nil, err
 	}
-	contents, err := os.ReadFile(request.ManifestPath)
-	if err != nil {
-		return manifest.Discovery{}, manifest.Manifest{}, nil, err
-	}
-	digest := sha256.Sum256(contents)
 	return manifest.Discovery{RootPath: canonicalRoot, ManifestPath: request.ManifestPath}, loaded, digest[:], nil
 }
 

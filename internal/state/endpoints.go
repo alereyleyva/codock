@@ -59,7 +59,7 @@ func (store *Store) CreateEndpoint(ctx context.Context, endpoint domain.Endpoint
 		upstreamPort = endpoint.UpstreamHostPort
 	}
 	return store.exec(ctx, `INSERT INTO endpoints (id, environment_id, logical_name, service_name, kind, hostname, public_ip, public_port, target_port, scheme, upstream_host_ip, upstream_host_port, status, reason_code, reason_message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		endpoint.ID, endpoint.EnvironmentID, endpoint.LogicalName, endpoint.ServiceName, endpoint.Kind, endpoint.Hostname, endpoint.PublicIP.String(), endpoint.PublicPort, endpoint.TargetPort, nullableString(endpoint.Scheme), upstreamIP, upstreamPort, endpoint.Status, nullableString(string(endpoint.ReasonCode)), nullableString(endpoint.ReasonMessage), encodeTime(endpoint.CreatedAt), encodeTime(endpoint.UpdatedAt))
+		endpoint.ID, endpoint.EnvironmentID, endpoint.LogicalName, endpoint.ServiceName, endpoint.Kind, endpoint.Hostname, endpoint.PublicIP.String(), endpoint.PublicPort, endpoint.TargetPort, nullableString(endpoint.Scheme), upstreamIP, upstreamPort, endpoint.Status, nullableString(string(endpoint.ReasonCode)), nullableString(credentialSafeStateText(endpoint.ReasonMessage)), encodeTime(endpoint.CreatedAt), encodeTime(endpoint.UpdatedAt))
 }
 
 func (store *Store) Endpoint(ctx context.Context, id domain.ID) (domain.Endpoint, error) {

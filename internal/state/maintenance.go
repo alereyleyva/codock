@@ -246,7 +246,7 @@ func (store *Store) FinishMaintenanceOperation(ctx context.Context, operationID 
 			status = domain.OperationStatusFailed
 			phase = "failed"
 			code = domain.ErrorCodeInternal
-			message = failure.Error()
+			message = credentialSafeStateText(failure.Error())
 		}
 		if err := tx.exec(ctx, `UPDATE operations SET status = ?, phase = ?, last_error_code = ?, last_error_message = ?, next_attempt_at = NULL, finished_at = ? WHERE id = ? AND status = 'running'`, status, phase, code, message, encodeTime(finishedAt), operation.ID); err != nil {
 			return err

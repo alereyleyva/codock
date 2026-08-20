@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/logging"
 )
 
 type Store struct {
@@ -158,6 +159,10 @@ func nullableString(value string) any {
 		return nil
 	}
 	return value
+}
+
+func credentialSafeStateText(value string) string {
+	return logging.Redact(value)
 }
 
 func nullableID(value domain.ID) any {

@@ -257,7 +257,7 @@ func (store *Store) persistAcceptedEndpoints(ctx context.Context, accepted Accep
 			upstreamIP = endpoint.UpstreamHostIP.String()
 			upstreamPort = endpoint.UpstreamHostPort
 		}
-		if err := store.exec(ctx, `UPDATE endpoints SET service_name = ?, target_port = ?, scheme = ?, upstream_host_ip = ?, upstream_host_port = ?, status = ?, reason_code = ?, reason_message = ?, updated_at = ? WHERE id = ?`, endpoint.ServiceName, endpoint.TargetPort, nullableString(endpoint.Scheme), upstreamIP, upstreamPort, endpoint.Status, nullableString(string(endpoint.ReasonCode)), nullableString(endpoint.ReasonMessage), encodeTime(endpoint.UpdatedAt), current.ID); err != nil {
+		if err := store.exec(ctx, `UPDATE endpoints SET service_name = ?, target_port = ?, scheme = ?, upstream_host_ip = ?, upstream_host_port = ?, status = ?, reason_code = ?, reason_message = ?, updated_at = ? WHERE id = ?`, endpoint.ServiceName, endpoint.TargetPort, nullableString(endpoint.Scheme), upstreamIP, upstreamPort, endpoint.Status, nullableString(string(endpoint.ReasonCode)), nullableString(credentialSafeStateText(endpoint.ReasonMessage)), encodeTime(endpoint.UpdatedAt), current.ID); err != nil {
 			return nil, fmt.Errorf("persist accepted endpoint %q: %w", endpoint.LogicalName, err)
 		}
 		persistedIDs[endpoint.ID] = current.ID

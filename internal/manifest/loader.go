@@ -2,10 +2,10 @@ package manifest
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"unicode"
 	"unicode/utf8"
 
@@ -64,21 +64,20 @@ type strictString string
 type strictInt int
 
 func Load(path string) (Manifest, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("open manifest %q: %w", path, err)
-	}
-	defer file.Close()
+	loaded, _, err := LoadSnapshot(path)
+	return loaded, err
+}
 
-	contents, err := io.ReadAll(io.LimitReader(file, MaxManifestBytes+1))
+func LoadSnapshot(path string) (Manifest, [sha256.Size]byte, error) {
+	contents, err := readManifestFile(path)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("read manifest %q: %w", path, err)
+		return Manifest{}, [sha256.Size]byte{}, fmt.Errorf("read manifest %q: %w", path, err)
 	}
 	loaded, err := Parse(contents)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("load manifest %q: %w", path, err)
+		return Manifest{}, [sha256.Size]byte{}, fmt.Errorf("load manifest %q: %w", path, err)
 	}
-	return loaded, nil
+	return loaded, sha256.Sum256(contents), nil
 }
 
 func Parse(contents []byte) (Manifest, error) {

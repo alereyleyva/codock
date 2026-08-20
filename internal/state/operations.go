@@ -207,6 +207,7 @@ func (store *Store) FinishUpOperation(ctx context.Context, operationID domain.ID
 			operationStatus = domain.OperationStatusFailed
 			phase = "failed"
 		}
+		message = credentialSafeStateText(message)
 		if err := tx.exec(ctx, `UPDATE environments SET observed_generation = ?, status = ?, status_reason_code = ?, status_message = ?, last_reconciled_at = ?, updated_at = ? WHERE id = ? AND desired_generation = ?`, *operation.TargetGeneration, status, nullableString(string(code)), nullableString(message), encodeTime(finishedAt), encodeTime(finishedAt), operation.EnvironmentID, *operation.TargetGeneration); err != nil {
 			return err
 		}
@@ -266,7 +267,7 @@ func (store *Store) CreateOperation(ctx context.Context, operation domain.Operat
 		requestedState = *operation.RequestedDesiredState
 	}
 	return store.exec(ctx, `INSERT INTO operations (id, request_id, environment_id, action, request_fingerprint, target_generation, requested_desired_state, forget_after_down, status, phase, attempt_count, last_error_code, last_error_message, next_attempt_at, created_at, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		operation.ID, operation.RequestID, nullableID(operation.EnvironmentID), operation.Action, operation.RequestFingerprint, targetGeneration, requestedState, operation.ForgetAfterDown, operation.Status, operation.Phase, operation.AttemptCount, nullableString(string(operation.LastErrorCode)), nullableString(operation.LastErrorMessage), nullableTime(operation.NextAttemptAt), encodeTime(operation.CreatedAt), nullableTime(operation.StartedAt), nullableTime(operation.FinishedAt))
+		operation.ID, operation.RequestID, nullableID(operation.EnvironmentID), operation.Action, operation.RequestFingerprint, targetGeneration, requestedState, operation.ForgetAfterDown, operation.Status, operation.Phase, operation.AttemptCount, nullableString(string(operation.LastErrorCode)), nullableString(credentialSafeStateText(operation.LastErrorMessage)), nullableTime(operation.NextAttemptAt), encodeTime(operation.CreatedAt), nullableTime(operation.StartedAt), nullableTime(operation.FinishedAt))
 }
 
 func (store *Store) Operation(ctx context.Context, id domain.ID) (domain.Operation, error) {

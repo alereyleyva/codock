@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -104,8 +105,13 @@ func validateEndpoint(name string, endpoint Endpoint) error {
 }
 
 func validComposePath(path string) bool {
-	if path == "" || strings.HasPrefix(path, "/") || strings.IndexByte(path, 0) >= 0 {
+	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "$") {
 		return false
+	}
+	for _, character := range path {
+		if unicode.IsControl(character) {
+			return false
+		}
 	}
 	for _, segment := range strings.Split(path, "/") {
 		if segment == ".." {

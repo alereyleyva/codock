@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/alereyleyva/codock/internal/domain"
 )
@@ -14,6 +15,9 @@ func (store *Store) CreateManagedResource(ctx context.Context, resource domain.M
 	}
 	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
 		return err
+	}
+	if containsCredentialMetadata(resource.Metadata) {
+		return errors.New("managed resource metadata contains credentials")
 	}
 	metadata, err := encodeJSON(resource.Metadata)
 	if err != nil {

@@ -219,6 +219,7 @@ func (store *Store) FinishDownOperationFailed(ctx context.Context, operationID d
 		if operation.Status != domain.OperationStatusRunning {
 			return ErrOperationNotNext
 		}
+		message = credentialSafeStateText(message)
 		if err := tx.exec(ctx, `UPDATE environments SET status = 'degraded', status_reason_code = ?, status_message = ?, updated_at = ? WHERE id = ?`, code, message, encodeTime(finishedAt), operation.EnvironmentID); err != nil {
 			return err
 		}
