@@ -145,8 +145,22 @@ Unprivileged ports are normally acquired directly by the daemon, not through thi
 GET /v1/installations/{installation_id}
 ```
 
-Returns helper version, authorized UID, receipt generation, installed artifact status, and repairable conflicts.
+Returns the helper version, protocol version, install mode, authorized UID, approved loopback CIDR, and current hosts and loopback generations.
 It never returns original hosts-file content or other users' data.
+
+```json
+{
+  "helper_version": "1.0.0",
+  "protocol_version": 1,
+  "install_mode": "release",
+  "authorized_uid": 501,
+  "loopback_cidr": "127.80.0.0/16",
+  "current_generations": {
+    "hosts": 12,
+    "loopback": 12
+  }
+}
+```
 
 ## Uninstall
 

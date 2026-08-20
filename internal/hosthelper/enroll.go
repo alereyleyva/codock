@@ -7,9 +7,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -37,13 +37,14 @@ type EnrollmentPreview struct {
 }
 
 type EnrollmentOptions struct {
-	ReceiptRoot   string
-	HelperPath    string
-	Authority     string
-	Output        io.Writer
-	LookupAccount func(int) (LocalAccount, error)
-	EffectiveUID  func() int
-	Approve       func(EnrollmentPreview) error
+	ReceiptRoot     string
+	HelperPath      string
+	Authority       string
+	Output          io.Writer
+	LookupAccount   func(int) (LocalAccount, error)
+	EffectiveUID    func() int
+	Approve         func(EnrollmentPreview) error
+	ActivateService func() error
 }
 
 type EnrollmentReceipt struct {
@@ -97,12 +98,6 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 		return err
 	}
 
-	receiptPath := filepath.Join(options.ReceiptRoot, EnrollmentReceiptFilename)
-	if _, err := os.Lstat(receiptPath); err == nil {
-		return ErrAlreadyEnrolled
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect host-helper enrollment: %w", err)
-	}
 	preview := EnrollmentPreview{
 		InstallationID: installationID,
 		AuthorizedUID:  uid,
@@ -127,7 +122,36 @@ func Enroll(arguments []string, options EnrollmentOptions) error {
 		Authority:       preview.Authority,
 		ProtocolVersion: ProtocolVersion,
 	}
-	return createEnrollmentReceipt(receiptPath, receipt)
+	receiptPath := filepath.Join(options.ReceiptRoot, EnrollmentReceiptFilename)
+	if _, err := os.Lstat(receiptPath); err == nil {
+		existing, readErr := ReadEnrollmentReceipt(receiptPath)
+		if readErr != nil || existing != receipt {
+			return ErrAlreadyEnrolled
+		}
+		return activateEnrolledService(options.ActivateService)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect host-helper enrollment: %w", err)
+	}
+	if err := createEnrollmentReceipt(receiptPath, receipt); err != nil {
+		if !errors.Is(err, ErrAlreadyEnrolled) {
+			return err
+		}
+		existing, readErr := ReadEnrollmentReceipt(receiptPath)
+		if readErr != nil || existing != receipt {
+			return ErrAlreadyEnrolled
+		}
+	}
+	return activateEnrolledService(options.ActivateService)
+}
+
+func activateEnrolledService(activate func() error) error {
+	if activate == nil {
+		return nil
+	}
+	if err := activate(); err != nil {
+		return fmt.Errorf("activate fixed host-helper service: %w", err)
+	}
+	return nil
 }
 
 func ReadEnrollmentReceipt(path string) (EnrollmentReceipt, error) {
@@ -152,7 +176,7 @@ func ReadEnrollmentReceipt(path string) (EnrollmentReceipt, error) {
 	if _, err := parseEnrollmentCIDR(receipt.LoopbackCIDR); err != nil {
 		return EnrollmentReceipt{}, err
 	}
-	if !filepath.IsAbs(receipt.HelperPath) || receipt.Authority == "" {
+	if !filepath.IsAbs(receipt.HelperPath) || filepath.Clean(receipt.HelperPath) != receipt.HelperPath || strings.TrimSpace(receipt.Authority) == "" {
 		return EnrollmentReceipt{}, errors.New("host-helper enrollment receipt authority is invalid")
 	}
 	return receipt, nil
@@ -169,6 +193,14 @@ func RunEnrollmentCommand(arguments []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func RunEnrollment(arguments []string, mode InstallMode, output io.Writer) error {
+	options, err := defaultEnrollmentOptionsForMode(output, mode)
+	if err != nil {
+		return err
+	}
+	return Enroll(arguments, options)
 }
 
 func parseEnrollmentArguments(arguments []string) (map[string]string, error) {
@@ -252,15 +284,18 @@ func createEnrollmentReceipt(path string, receipt EnrollmentReceipt) error {
 }
 
 func defaultEnrollmentOptions(output io.Writer) EnrollmentOptions {
-	receiptRoot := "/var/lib/codock"
-	helperPath := "/usr/libexec/codock-host-helper"
-	if runtime.GOOS == "darwin" {
-		receiptRoot = "/Library/Application Support/Codock"
-		helperPath = "/Library/PrivilegedHelperTools/com.codock.host-helper"
+	options, _ := defaultEnrollmentOptionsForMode(output, InstallModeRelease)
+	return options
+}
+
+func defaultEnrollmentOptionsForMode(output io.Writer, mode InstallMode) (EnrollmentOptions, error) {
+	profile, paths, err := DefaultRuntimeProfile(mode)
+	if err != nil {
+		return EnrollmentOptions{}, err
 	}
 	return EnrollmentOptions{
-		ReceiptRoot: receiptRoot,
-		HelperPath:  helperPath,
+		ReceiptRoot: paths.StateParent,
+		HelperPath:  paths.HelperPath,
 		Authority:   "administrator authority limited to Codock hosts, loopback, and listener operations",
 		Output:      output,
 		LookupAccount: func(uid int) (LocalAccount, error) {
@@ -274,6 +309,21 @@ func defaultEnrollmentOptions(output io.Writer) EnrollmentOptions {
 			}
 			return LocalAccount{UID: actualUID, Username: account.Username, Local: true}, nil
 		},
-		EffectiveUID: os.Geteuid,
+		EffectiveUID:    os.Geteuid,
+		ActivateService: func() error { return activateFixedService(profile, paths) },
+	}, nil
+}
+
+func activateFixedService(profile RuntimeProfile, paths RuntimePaths) error {
+	var command *exec.Cmd
+	if profile.GOOS == "darwin" {
+		command = exec.Command("/bin/launchctl", "kickstart", "-k", "system/"+profile.Namespace)
+	} else {
+		command = exec.Command("/usr/bin/systemctl", "enable", "--now", filepath.Base(paths.ServicePath))
 	}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }

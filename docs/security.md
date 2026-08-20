@@ -15,6 +15,8 @@ Do not loosen these permissions to share one Codock installation between account
 The privileged helper has a narrow host-networking role.
 Setup previews each change and elevates only the fixed enrollment command for the package-owned helper.
 Daily project commands run as the current user.
+The runtime helper validates its root-owned enrollment and runtime directories before opening its fixed Unix socket.
+The socket is owned by the enrolled user with mode `0600`, while clients require a root-owned non-writable parent and authenticate the root server peer where the platform exposes credentials.
 
 ## Network exposure
 

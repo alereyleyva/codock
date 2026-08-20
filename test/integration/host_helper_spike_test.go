@@ -83,6 +83,11 @@ func TestHostHelperSpikePackageTrustAndAdministratorEnrollment(t *testing.T) {
 		},
 		EffectiveUID: func() int { return 1000 },
 	}
+	activationCalls := 0
+	options.ActivateService = func() error {
+		activationCalls++
+		return nil
+	}
 	arguments := []string{"--installation", hostHelperSpikeInstallationID, "--uid", strconv.Itoa(os.Getuid()), "--loopback-cidr", "127.80.0.0/16"}
 	if err := hosthelper.Enroll(arguments, options); err == nil {
 		t.Fatal("Enroll() accepted enrollment without administrator authority")
@@ -99,8 +104,11 @@ func TestHostHelperSpikePackageTrustAndAdministratorEnrollment(t *testing.T) {
 	if receipt.AuthorizedUID != os.Getuid() || receipt.InstallationID != hostHelperSpikeInstallationID || receipt.LoopbackCIDR != "127.80.0.0/16" {
 		t.Fatalf("enrollment receipt = %+v", receipt)
 	}
-	if err := hosthelper.Enroll(arguments, options); !errors.Is(err, hosthelper.ErrAlreadyEnrolled) {
-		t.Fatalf("replacement enrollment error = %v", err)
+	if err := hosthelper.Enroll(arguments, options); err != nil {
+		t.Fatalf("idempotent enrollment error = %v", err)
+	}
+	if activationCalls != 2 {
+		t.Fatalf("service activation calls = %d, want 2", activationCalls)
 	}
 }
 
@@ -289,7 +297,16 @@ func startSpikeHostHelper(t *testing.T, options hosthelper.ServerOptions) (*host
 
 func dialSpikeHostHelper(t *testing.T, socketPath string) *hosthelper.Client {
 	t.Helper()
-	client, err := hosthelper.Dial(context.Background(), hosthelper.ClientOptions{SocketPath: socketPath, InstallationID: hostHelperSpikeInstallationID, Timeout: 2 * time.Second})
+	client, err := hosthelper.Dial(context.Background(), hosthelper.ClientOptions{
+		SocketPath: socketPath, InstallationID: hostHelperSpikeInstallationID, Timeout: 2 * time.Second,
+		OwnerUID: func(path string, _ os.FileInfo) (int, error) {
+			if path == socketPath {
+				return os.Getuid(), nil
+			}
+			return 0, nil
+		},
+		PeerUID: func(net.Conn) (int, error) { return 0, nil },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

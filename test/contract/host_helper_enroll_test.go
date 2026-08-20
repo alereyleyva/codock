@@ -171,7 +171,7 @@ func TestHostHelperEnrollmentDisplaysAuthorityAndCreatesAtomicReceipt(t *testing
 	}
 }
 
-func TestHostHelperEnrollmentRefusesAtomicReplacement(t *testing.T) {
+func TestHostHelperEnrollmentMakesExactConcurrentRepeatsIdempotent(t *testing.T) {
 	root := t.TempDir()
 	options := enrollmentOptions(root, io.Discard, nil)
 	args := enrollmentArgs(helperInstallationID, "501", "127.80.0.0/16")
@@ -190,19 +190,17 @@ func TestHostHelperEnrollmentRefusesAtomicReplacement(t *testing.T) {
 	attempts.Wait()
 	close(errorsByAttempt)
 
-	var succeeded, refused int
+	var succeeded int
 	for err := range errorsByAttempt {
 		switch {
 		case err == nil:
 			succeeded++
-		case errors.Is(err, hosthelper.ErrAlreadyEnrolled):
-			refused++
 		default:
 			t.Fatalf("Enroll() error = %v", err)
 		}
 	}
-	if succeeded != 1 || refused != 1 {
-		t.Fatalf("enrollment results = %d succeeded, %d refused", succeeded, refused)
+	if succeeded != 2 {
+		t.Fatalf("enrollment results = %d succeeded", succeeded)
 	}
 
 	receiptPath := filepath.Join(root, hosthelper.EnrollmentReceiptFilename)

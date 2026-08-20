@@ -27,6 +27,8 @@ type ServerOptions struct {
 	LoopbackCIDR   netip.Prefix
 	CommandRunner  CommandRunner
 	ErrorLog       *log.Logger
+	HelperVersion  string
+	InstallMode    InstallMode
 }
 
 type Server struct {
@@ -81,11 +83,22 @@ func NewServer(options ServerOptions) (*Server, error) {
 			return err
 		},
 	}
+	inspection := InstallationInspection{
+		HelperVersion: options.HelperVersion, ProtocolVersion: ProtocolVersion, InstallMode: options.InstallMode,
+		AuthorizedUID: options.AuthorizedUID, LoopbackCIDR: options.LoopbackCIDR.String(),
+	}
+	if inspection.HelperVersion == "" {
+		inspection.HelperVersion = "dev"
+	}
+	if inspection.InstallMode == "" {
+		inspection.InstallMode = InstallModeSourceDevelopment
+	}
 	router := http.NewServeMux()
 	router.HandleFunc("POST /v1/hosts/reconcile", server.reconcileHosts)
 	router.HandleFunc("POST /v1/loopback/reconcile", server.reconcileLoopback)
 	router.HandleFunc("POST /v1/listeners/acquire", server.acquireListener)
 	router.HandleFunc("POST /v1/installations/{installation_id}/uninstall", server.uninstallInstallation)
+	router.HandleFunc("GET /v1/installations/{installation_id}", server.inspectInstallation(inspection))
 	router.HandleFunc("/", func(response http.ResponseWriter, _ *http.Request) {
 		writeProblem(response, http.StatusNotFound, domain.NewProblem(domain.ErrorCodeNotFound, "The requested host-helper resource is unavailable.", "request_path", "Use a supported host-helper API path.", nil))
 	})
@@ -111,6 +124,25 @@ func NewServer(options ServerOptions) (*Server, error) {
 		},
 	}
 	return server, nil
+}
+
+func (server *Server) inspectInstallation(base InstallationInspection) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		if request.PathValue("installation_id") != server.uninstall.InstallationID {
+			writeProblem(response, http.StatusNotFound, domain.NewProblem(domain.ErrorCodeNotFound, "The host-helper installation is unavailable.", request.PathValue("installation_id"), "Use the enrolled installation ID.", nil))
+			return
+		}
+		server.mu.Lock()
+		inspection := base
+		if server.hosts.store.state.Hosts != nil {
+			inspection.CurrentGenerations.Hosts = server.hosts.store.state.Hosts.Generation
+		}
+		if server.hosts.store.state.Loopback != nil {
+			inspection.CurrentGenerations.Loopback = server.hosts.store.state.Loopback.Generation
+		}
+		server.mu.Unlock()
+		writeJSON(response, http.StatusOK, inspection)
+	}
 }
 
 func (server *Server) uninstallInstallation(response http.ResponseWriter, request *http.Request) {
@@ -327,6 +359,12 @@ func validateServerOptions(options ServerOptions) error {
 	}
 	if !installationIDPattern.MatchString(options.InstallationID) || strings.TrimSpace(options.InstallationID) != options.InstallationID || options.AuthorizedUID < 0 {
 		return errors.New("host-helper installation ID or authorized UID is invalid")
+	}
+	if options.HelperVersion != "" && strings.TrimSpace(options.HelperVersion) != options.HelperVersion {
+		return errors.New("host-helper version is invalid")
+	}
+	if options.InstallMode != "" && options.InstallMode != InstallModeRelease && options.InstallMode != InstallModeSourceDevelopment {
+		return errors.New("host-helper install mode is invalid")
 	}
 	if !options.LoopbackCIDR.IsValid() || !options.LoopbackCIDR.Addr().Is4() || !netip.MustParsePrefix("127.0.0.0/8").Contains(options.LoopbackCIDR.Addr()) || options.LoopbackCIDR.Bits() < 8 {
 		return errors.New("host-helper loopback CIDR must be an IPv4 prefix inside 127.0.0.0/8")

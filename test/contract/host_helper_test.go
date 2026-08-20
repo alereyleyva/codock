@@ -91,6 +91,25 @@ func TestHostHelperStrictTypedReconciliationAndReceipts(t *testing.T) {
 	}
 }
 
+func TestHostHelperInstallationInspection(t *testing.T) {
+	harness := startHostHelper(t, os.Getuid())
+	client := dialHostHelper(t, harness.socketPath)
+	defer client.Close()
+	if _, err := client.ReconcileHosts(context.Background(), hosthelper.HostsRequest{InstallationID: helperInstallationID, Generation: 12, Records: []hosthelper.HostRecord{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ReconcileLoopback(context.Background(), hosthelper.LoopbackRequest{InstallationID: helperInstallationID, Generation: 9, Addresses: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := client.InspectInstallation(context.Background())
+	if err != nil {
+		t.Fatalf("InspectInstallation() error = %v", err)
+	}
+	if inspection.HelperVersion != "contract-test" || inspection.ProtocolVersion != hosthelper.ProtocolVersion || inspection.InstallMode != hosthelper.InstallModeSourceDevelopment || inspection.AuthorizedUID != os.Getuid() || inspection.LoopbackCIDR != "127.80.0.0/16" || inspection.CurrentGenerations.Hosts != 12 || inspection.CurrentGenerations.Loopback != 9 {
+		t.Fatalf("inspection = %+v", inspection)
+	}
+}
+
 func TestHostHelperRejectsUnknownFieldsAndInvalidTypedValues(t *testing.T) {
 	harness := startHostHelper(t, os.Getuid())
 	tests := []struct {
@@ -362,6 +381,8 @@ func startHostHelperWithHosts(t *testing.T, authorizedUID int, initialHosts stri
 		AuthorizedUID:  authorizedUID,
 		LoopbackCIDR:   netip.MustParsePrefix("127.80.0.0/16"),
 		CommandRunner:  runner,
+		HelperVersion:  "contract-test",
+		InstallMode:    hosthelper.InstallModeSourceDevelopment,
 	})
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
@@ -388,6 +409,13 @@ func dialHostHelper(t *testing.T, socketPath string) *hosthelper.Client {
 		SocketPath:     socketPath,
 		InstallationID: helperInstallationID,
 		Timeout:        2 * time.Second,
+		OwnerUID: func(path string, _ os.FileInfo) (int, error) {
+			if path == socketPath {
+				return os.Getuid(), nil
+			}
+			return 0, nil
+		},
+		PeerUID: func(net.Conn) (int, error) { return 0, nil },
 	})
 	if err != nil {
 		t.Fatalf("Dial() error = %v", err)

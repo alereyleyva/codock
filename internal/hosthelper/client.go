@@ -21,47 +21,80 @@ type ClientOptions struct {
 	SocketPath     string
 	InstallationID string
 	Timeout        time.Duration
+	EnrolledUID    int
+	OwnerUID       func(string, os.FileInfo) (int, error)
+	PeerUID        func(net.Conn) (int, error)
 }
 
 type Client struct {
 	socketPath     string
 	installationID string
 	timeout        time.Duration
+	enrolledUID    int
+	peerUID        func(net.Conn) (int, error)
 	httpClient     *http.Client
 	transport      *http.Transport
 }
 
-func Dial(_ context.Context, options ClientOptions) (*Client, error) {
+func Dial(ctx context.Context, options ClientOptions) (*Client, error) {
+	if ctx == nil {
+		return nil, errors.New("host-helper dial context is required")
+	}
 	if !filepath.IsAbs(options.SocketPath) || filepath.Clean(options.SocketPath) != options.SocketPath {
 		return nil, errors.New("host-helper socket path must be clean and absolute")
 	}
-	if options.InstallationID == "" || strings.TrimSpace(options.InstallationID) != options.InstallationID {
+	if !installationIDPattern.MatchString(options.InstallationID) || strings.TrimSpace(options.InstallationID) != options.InstallationID {
 		return nil, errors.New("host-helper installation ID is invalid")
+	}
+	parent := filepath.Dir(options.SocketPath)
+	if err := validateSecureDirectory(parent, options.OwnerUID); err != nil {
+		return nil, fmt.Errorf("validate host-helper socket parent: %w", err)
 	}
 	info, err := os.Lstat(options.SocketPath)
 	if err != nil {
 		return nil, fmt.Errorf("inspect host-helper socket: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeSocket == 0 {
-		return nil, errors.New("host-helper socket path is not a Unix socket")
+	enrolledUID := options.EnrolledUID
+	if enrolledUID == 0 && os.Geteuid() != 0 {
+		enrolledUID = os.Geteuid()
+	}
+	owner, ownerErr := pathOwnerUID(options.SocketPath, info, options.OwnerUID)
+	if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o600 || ownerErr != nil || owner != enrolledUID {
+		return nil, errors.New("host-helper socket must be an enrolled-user-owned 0600 Unix socket")
 	}
 	timeout := options.Timeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
 	}
-	transport := &http.Transport{
-		DisableCompression: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "unix", options.SocketPath)
-		},
+	peerIdentity := options.PeerUID
+	if peerIdentity == nil {
+		peerIdentity = peerUID
 	}
-	return &Client{
+	client := &Client{
 		socketPath:     options.SocketPath,
 		installationID: options.InstallationID,
 		timeout:        timeout,
-		httpClient:     &http.Client{Transport: transport, Timeout: timeout},
-		transport:      transport,
-	}, nil
+		enrolledUID:    enrolledUID,
+		peerUID:        peerIdentity,
+	}
+	transport := &http.Transport{
+		DisableCompression: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return client.dialContext(ctx)
+		},
+	}
+	client.httpClient = &http.Client{Transport: transport, Timeout: timeout}
+	client.transport = transport
+	connection, err := client.dialContext(ctx)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	if err := connection.Close(); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return client, nil
 }
 
 func (client *Client) Close() {
@@ -110,6 +143,23 @@ func (client *Client) Uninstall(ctx context.Context, generation int64) (Uninstal
 	return response, nil
 }
 
+func (client *Client) InspectInstallation(ctx context.Context) (InstallationInspection, error) {
+	if client == nil {
+		return InstallationInspection{}, errors.New("host-helper client is not connected")
+	}
+	var inspection InstallationInspection
+	path := "/v1/installations/" + client.installationID
+	if err := client.doJSONMethod(ctx, http.MethodGet, path, nil, &inspection); err != nil {
+		return InstallationInspection{}, err
+	}
+	_, cidrErr := parseEnrollmentCIDR(inspection.LoopbackCIDR)
+	if inspection.ProtocolVersion != ProtocolVersion || inspection.AuthorizedUID != client.enrolledUID || cidrErr != nil || strings.TrimSpace(inspection.HelperVersion) == "" ||
+		(inspection.InstallMode != InstallModeRelease && inspection.InstallMode != InstallModeSourceDevelopment) || inspection.CurrentGenerations.Hosts < 0 || inspection.CurrentGenerations.Loopback < 0 {
+		return InstallationInspection{}, errors.New("host-helper installation inspection is invalid")
+	}
+	return inspection, nil
+}
+
 func (client *Client) AcquireListener(ctx context.Context, request ListenerRequest) (net.Listener, ListenerResponse, error) {
 	if client == nil {
 		return nil, ListenerResponse{}, errors.New("host-helper client is not connected")
@@ -121,7 +171,7 @@ func (client *Client) AcquireListener(ctx context.Context, request ListenerReque
 	if err != nil {
 		return nil, ListenerResponse{}, err
 	}
-	connection, err := (&net.Dialer{Timeout: client.timeout}).DialContext(ctx, "unix", client.socketPath)
+	connection, err := client.dialContext(ctx)
 	if err != nil {
 		return nil, ListenerResponse{}, err
 	}
@@ -213,18 +263,28 @@ func validateReconcileResponse(response ReconcileResponse, generation int64) err
 }
 
 func (client *Client) doJSON(ctx context.Context, path string, requestBody, responseBody any) error {
+	return client.doJSONMethod(ctx, http.MethodPost, path, requestBody, responseBody)
+}
+
+func (client *Client) doJSONMethod(ctx context.Context, method, path string, requestBody, responseBody any) error {
 	if client == nil || client.httpClient == nil {
 		return errors.New("host-helper client is not connected")
 	}
 	var body bytes.Buffer
-	if err := json.NewEncoder(&body).Encode(requestBody); err != nil {
-		return err
+	var reader io.Reader
+	if requestBody != nil {
+		if err := json.NewEncoder(&body).Encode(requestBody); err != nil {
+			return err
+		}
+		reader = &body
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://codock"+path, &body)
+	request, err := http.NewRequestWithContext(ctx, method, "http://codock"+path, reader)
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Content-Type", "application/json")
+	if requestBody != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return err
@@ -241,6 +301,23 @@ func (client *Client) doJSON(ctx context.Context, path string, requestBody, resp
 		return fmt.Errorf("decode host-helper response: %w", err)
 	}
 	return nil
+}
+
+func (client *Client) dialContext(ctx context.Context) (net.Conn, error) {
+	connection, err := (&net.Dialer{Timeout: client.timeout}).DialContext(ctx, "unix", client.socketPath)
+	if err != nil {
+		return nil, err
+	}
+	uid, err := client.peerUID(connection)
+	if err != nil {
+		_ = connection.Close()
+		return nil, fmt.Errorf("authenticate host-helper server peer: %w", err)
+	}
+	if uid != 0 {
+		_ = connection.Close()
+		return nil, errors.New("host-helper server peer is not root")
+	}
+	return connection, nil
 }
 
 func closeReceivedDescriptors(control []byte) {

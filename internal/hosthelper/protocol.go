@@ -79,6 +79,20 @@ type UninstallRequest struct {
 	Generation int64 `json:"generation"`
 }
 
+type InstallationGenerations struct {
+	Hosts    int64 `json:"hosts"`
+	Loopback int64 `json:"loopback"`
+}
+
+type InstallationInspection struct {
+	HelperVersion      string                  `json:"helper_version"`
+	ProtocolVersion    int                     `json:"protocol_version"`
+	InstallMode        InstallMode             `json:"install_mode"`
+	AuthorizedUID      int                     `json:"authorized_uid"`
+	LoopbackCIDR       string                  `json:"loopback_cidr"`
+	CurrentGenerations InstallationGenerations `json:"current_generations"`
+}
+
 type ErrorEnvelope struct {
 	Error domain.Problem `json:"error"`
 }
