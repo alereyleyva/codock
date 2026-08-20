@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -43,6 +44,27 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("secure state database: %w", err)
 	}
 	return store, nil
+}
+
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("database path must be absolute")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return nil, fmt.Errorf("inspect state database: %w", err)
+	}
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}).String()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open state database read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open state database read-only: %w", err)
+	}
+	return &Store{db: db}, nil
 }
 
 func (store *Store) configure(ctx context.Context) error {

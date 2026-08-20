@@ -70,6 +70,70 @@ func TestRepositoriesPersistEveryFoundationalEntity(t *testing.T) {
 	}
 }
 
+func TestOpenReadOnlyQueriesWithoutCreatingOrMutatingState(t *testing.T) {
+	ctx := context.Background()
+	directory := t.TempDir()
+	path := filepath.Join(directory, "state.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInstallation(ctx, fixtureInstallation()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeEntries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readOnly, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installation, err := readOnly.Installation(ctx, fixtureInstallation().ID)
+	if err != nil || installation.ID != fixtureInstallation().ID {
+		t.Fatalf("installation = %#v, error = %v", installation, err)
+	}
+	other := fixtureInstallation()
+	other.ID = "other-installation"
+	if err := readOnly.CreateInstallation(ctx, other); err == nil {
+		t.Fatal("read-only store accepted a write")
+	}
+	if err := readOnly.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("read-only open changed the database")
+	}
+	afterEntries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(afterEntries, beforeEntries) {
+		t.Fatalf("read-only open changed directory entries from %v to %v", beforeEntries, afterEntries)
+	}
+
+	missing := filepath.Join(directory, "missing.db")
+	if opened, err := OpenReadOnly(ctx, missing); err == nil {
+		opened.Close()
+		t.Fatal("read-only open created a missing database")
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing database inspection error = %v", err)
+	}
+}
+
 func TestTransactionRollsBackEveryWrite(t *testing.T) {
 	store := openTestStore(t)
 	wantErr := errors.New("stop")

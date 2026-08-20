@@ -79,7 +79,7 @@ func runUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, 
 			}
 			result := *operation.Result.Uninstall
 			if command.JSON {
-				if err := json.NewEncoder(stdout).Encode(result); err != nil {
+				if err := jsonEncode(stdout, result); err != nil {
 					_, _ = fmt.Fprintln(stderr, "Codock could not encode the uninstall result.")
 					return 1
 				}
@@ -133,6 +133,10 @@ func renderUninstallHuman(writer io.Writer, result daemon.UninstallResponse) {
 	for _, preserved := range result.PreservedProjectData {
 		_, _ = fmt.Fprintf(writer, "%s was preserved.\n", preserved)
 	}
+}
+
+func jsonEncode(writer io.Writer, value any) error {
+	return json.NewEncoder(writer).Encode(value)
 }
 
 func finalizeProductionUninstall(ctx context.Context, client uninstallFinalizationClient) error {
