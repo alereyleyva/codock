@@ -1,0 +1,80 @@
+# Security and data safety
+
+Codock manages local development services.
+It is not a production ingress, secrets manager, or network isolation boundary for untrusted code.
+
+## Local control plane
+
+The CLI talks to a per-user daemon over a Unix socket, not a TCP control port.
+Private directories use mode `0700`; private files and sockets use mode `0600`.
+The daemon checks the local peer identity where the operating system exposes it.
+
+Another unprivileged local account must not be able to call the daemon or read its state.
+Do not loosen these permissions to share one Codock installation between accounts.
+
+The privileged helper has a narrow host-networking role.
+Setup previews each change and elevates only the fixed enrollment command for the package-owned helper.
+Daily project commands run as the current user.
+
+## Network exposure
+
+Managed Docker publications bind to loopback.
+Stable HTTP and TCP listeners are intended to be reachable only from the local machine.
+Remote Docker contexts are rejected.
+
+HTTP uses plaintext port 80 in this release.
+There is no local HTTPS or certificate management, so do not send production credentials through Codock endpoints.
+A VPN or local routing change can interfere with the managed `127.80.0.0/16` range; run `codock doctor` after network changes.
+
+Local-only behavior still needs release-host and external-peer validation on most matrix rows.
+See [release support](release-support.md) before relying on it.
+
+## Project input
+
+Codock reads the nearest `codock.yaml` and the effective Compose control graph beneath the project root.
+Control paths must be static, project-relative, and non-symlinked.
+Dynamic, traversing, out-of-project, oversized, and control-character inputs are rejected.
+
+Compose source and environment input are captured through private streams.
+Generated overrides contain routing and ownership metadata, not copied project credentials.
+Codock does not modify Compose files, `.env`, or application source.
+
+Project containers remain ordinary Docker resources.
+Codock does not inject the Docker socket or another control path into them.
+Anyone who can already control the user's Docker daemon still has Docker's normal host-level authority.
+
+Codock sends no telemetry and core operation does not require an analytics service.
+Docker image pulls and project applications may still use the network.
+
+## Credentials
+
+Keep credentials in project-owned Compose inputs or another tool you control.
+Endpoint output contains location metadata only.
+Codock rejects credential-shaped endpoint metadata and redacts credential-like diagnostic and log text, but that is not a substitute for using development-only secrets.
+
+## Data safety
+
+`codock down` is the safe default.
+It removes active environment resources while preserving named volumes, bind mounts, external volumes, identity, and stable endpoint allocation.
+
+`codock down --volumes` is destructive.
+Before removal, Codock requires a durable ownership claim and rechecks the current Docker labels for the installation, environment, Compose project, Compose volume, and random ownership token.
+Missing, mismatched, external, bind-mounted, or ambiguous data is preserved.
+The validated Compose source must still be available.
+
+`codock down --forget` preserves data but releases the tracked identity and endpoint allocation after cleanup.
+It cannot be combined with `--volumes`.
+Save the `compose_project_name` from `codock ps --json` if you need ordinary Compose access to retained volumes later.
+
+Codock has no backup command.
+Back up important databases with their native tools or a tested Docker volume backup before any destructive command.
+Never treat ownership checks as a backup.
+
+## Uninstall safety
+
+`codock uninstall` preserves project source, bind mounts, external volumes, and retained project volumes.
+It removes a host artifact only when its receipt and current contents prove ownership.
+Modified or ambiguous files remain and are reported for manual review.
+
+Run the command before removing package files so the trusted helper and receipts are still available.
+See [uninstall Codock](troubleshooting.md#uninstall-codock).
