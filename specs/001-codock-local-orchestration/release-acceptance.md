@@ -8,7 +8,8 @@ This checklist applies the [SC-001 through SC-012 measurement protocols](spec.md
 `PASS` means the exact protocol and threshold are complete.
 `FAIL` means the complete protocol ran and missed its threshold.
 `BLOCKED` means required evidence, host capability, release-target coverage, or participants are missing.
-Injected-host, skipped, partial, and non-reference-host runs are supporting evidence, not substitutes for the required protocol.
+Injected-host, skipped, and partial runs are supporting evidence, not substitutes for the required protocol.
+SC-007 accepts a verified container resource envelope because its protocol specifies CPU, memory, storage, fixture size, trial count, and command latency rather than a particular machine model.
 
 No criterion has a completed protocol that missed its threshold, so none is marked `FAIL`.
 The checklist is complete even though release approval is blocked.
@@ -23,7 +24,7 @@ The checklist is complete even though release approval is blocked.
 | SC-004 | BLOCKED | Canonical-port tests and project-isolation tests are separate; helper-provisioned same-port project endpoints have not run. |
 | SC-005 | BLOCKED | Only service recreation reached 20 trials; Codock restart, Docker restart, and release-target coverage are incomplete. |
 | SC-006 | BLOCKED | The ten-participant protocol has not run. |
-| SC-007 | BLOCKED | The 100-trial run used a 14-core, 24 GB host instead of the required four-core, 8 GB reference host. |
+| SC-007 | PASS | All 100 trials for each command passed with a four-logical-CPU cpuset and quota, `GOMAXPROCS=4`, an 8-GiB hard memory limit, and SSD-backed storage. |
 | SC-008 | BLOCKED | Automated scripts passed, but the required ten-participant result has not been collected. |
 | SC-009 | BLOCKED | No external peer with a successful LAN positive control has tested the real managed host path. |
 | SC-010 | BLOCKED | The 20 deletion trials passed, but complete real-host shutdown and uninstall preservation evidence is missing. |
@@ -74,12 +75,12 @@ The checklist is complete even though release approval is blocked.
 - Human evidence: None. [T155 remains open](tasks.md#phase-9-polish-and-cross-cutting-concerns), and the required `usability-validation.md` result does not exist.
 - Decision: `BLOCKED` until at least 9 of 10 eligible first-time participants complete the protocol in under 10 minutes on a supported prepared host.
 
-### SC-007: BLOCKED
+### SC-007: PASS
 
 - Automated evidence: [`TestCommandFixtureHasTenActiveEnvironmentsAndOneHundredEndpoints`](../../test/performance/commands_test.go#L46) verifies the fixture size, and [`TestCommandLatencyDistributions`](../../test/performance/commands_test.go#L69) runs 100 process-level trials for each command and enforces at least 95 under two seconds.
-- Host evidence: [All 300 trials passed](runtime-validation.md#2026-08-20-command-performance), but the recorded host had 14 logical CPUs and 24 GB RAM. The specification requires four logical CPUs and 8 GB available memory.
+- Host evidence: [The constrained rerun](runtime-validation.md#2026-08-20-t150-constrained-command-performance) passed all 300 trials in one Linux arm64 OrbStack container confined to VM logical CPUs 0-3, with a four-CPU aggregate quota, `GOMAXPROCS=4`, an 8-GiB hard memory limit, no swap, and an SSD-backed bind mount. The physical macOS host had 14 logical CPUs and 24 GB RAM, so this is constrained evidence rather than a physical four-core machine.
 - Human evidence: Not required by SC-007.
-- Decision: `BLOCKED` until the same trial runs on the exact release-reference host configuration.
+- Decision: `PASS`. The verified container constraints match the SC-007 resource envelope, and each command returned complete output under two seconds in 100 of 100 trials.
 
 ### SC-008: BLOCKED
 
@@ -118,5 +119,5 @@ The checklist is complete even though release approval is blocked.
 
 ## Release Gates
 
-Release approval remains blocked by the missing helper-backed host path, Docker restart trials, external-peer positive-control test, reference-host performance run, complete release-target matrix, real-host uninstall preservation run, and participant protocols.
+Release approval remains blocked by the missing helper-backed host path, Docker restart trials, external-peer positive-control test, complete release-target matrix, real-host uninstall preservation run, and participant protocols.
 These gaps agree with the [runtime remaining gates](runtime-validation.md#remaining-gates), the open validation tasks in [`tasks.md`](tasks.md), and the [release support matrix](../../docs/release-support.md#validation-status).

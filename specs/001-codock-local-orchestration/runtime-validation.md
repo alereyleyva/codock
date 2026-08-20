@@ -475,8 +475,73 @@ go vet ./...                                                   PASS
 
 The first full race run timed out after four minutes while executing the 300 race-instrumented timing subprocesses.
 Timing under race instrumentation is not valid performance evidence, so the distribution test now skips under `-race`; fixture shape, complete command output, helper subprocess, and concurrent diagnostics still run in the race suite.
-T149 and T150 remain open in `tasks.md` because this is not the required four-core, 8-GB release-reference host.
+At the time of this unconstrained run, T149 and T150 remained open because this was not the required four-core, 8-GB release-reference host.
 The test subprocess is also larger than the release CLI binary, so its startup measurement is conservative but not a substitute for the release-host run.
+
+## 2026-08-20 T150 Constrained Command Performance
+
+The existing 100-trial process-level validation ran again in an OrbStack container with the SC-007 resource envelope.
+The physical host was an Apple M4 Pro running macOS 26.5.2 arm64 with 14 logical CPUs, 24 GB RAM, and an internal APFS solid-state disk.
+OrbStack 2.2.3 provided Docker Engine 29.4.0 through a VM configured with 14 CPUs and 12,288 MiB RAM.
+The test container used Linux arm64, `golang:1.26.6-bookworm` at image ID `sha256:00b8e454423d4e6ec2f5e6abd937df71dcbc7e5b0e1ff2424adf51452a01716c`, and the host SSD-backed source mount.
+
+Docker inspection after the run reported `CpusetCpus=0-3`, `NanoCpus=4000000000`, `Memory=8589934592`, `MemorySwap=8589934592`, `GOMAXPROCS=4`, and exit code 0.
+The equal memory and memory-plus-swap limits prevented swap use.
+The container had no network access.
+The fixture process, daemon, and every timed CLI subprocess shared the same cgroup and inherited `GOMAXPROCS=4`.
+
+| Command | Trials | Under 2 seconds | Minimum | p50 | p95 | p99 | Maximum |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ps --json` | 100 | 100 | 6.215 ms | 8.914 ms | 14.167 ms | 14.988 ms | 16.134 ms |
+| `endpoint endpoint-00 --format json` | 100 | 100 | 5.535 ms | 8.522 ms | 11.135 ms | 13.808 ms | 14.276 ms |
+| `doctor --json` | 100 | 100 | 136.102 ms | 142.263 ms | 146.938 ms | 149.458 ms | 149.927 ms |
+
+All three p95 values were below two seconds, and every command completed under the threshold in all 100 trials.
+This meets the SC-007 trial count and latency threshold within the specified four-CPU and 8-GB resource envelope.
+
+The constrained 100-iteration benchmark reported:
+
+```text
+BenchmarkCommands/ps-4             100     9.939112 ms/op
+BenchmarkCommands/endpoint-4       100     9.093117 ms/op
+BenchmarkCommands/doctor-4         100   143.197513 ms/op
+```
+
+The CPU profile contained 290 ms of samples over 16.65 seconds.
+`ListEnvironments` accounted for 50 ms cumulative CPU across 100 `ps` calls, and daemon JSON encoding accounted for 10 ms.
+No diagnostic runner function registered a CPU sample.
+The allocation profile attributed 8,194 KiB to `ListEnvironmentReadModels` across 100 `ps` calls, about 82 KiB per call.
+These costs were too small to justify changing state queries or daemon serialization.
+The existing concurrent diagnostic runner remained within one 125 ms probe interval, so no diagnostic scheduling change was needed.
+
+SQLite `EXPLAIN QUERY PLAN` showed that `ps` used an environment identity index, `projects(id)`, `services_environment`, and `endpoints_environment`, followed by a temporary B-tree for output ordering.
+The endpoint query used the unique `(environment_id, logical_name)` index.
+Filtered `ps` retained the same plan because of its optional predicates, but its measured margin did not justify splitting the query.
+
+Commands and outcomes:
+
+```text
+docker run --name codock-t150-cpuset-validation \
+  --cpuset-cpus=0-3 --cpus=4 --memory=8g \
+  --memory-swap=8g --network none -e GOMAXPROCS=4 ... \
+  golang:1.26.6-bookworm \
+  go test ./test/performance -run '^TestCommandLatencyDistributions$' \
+  -count=1 -v                                                   PASS, 100/100 each under 2s
+
+go test -c -o /artifacts/performance.test ./test/performance
+/artifacts/performance.test -test.run=^$ \
+  -test.bench='^BenchmarkCommands$' -test.benchtime=100x \
+  -test.count=1 -test.cpuprofile=/artifacts/cpu.pprof \
+  -test.memprofile=/artifacts/mem.pprof                         PASS
+
+go test ./internal/state -run '^TestT150QueryPlans$' \
+  -count=1 -v                                                   PASS, temporary bind-mounted inspection test
+```
+
+Constraint caveat: this was not a physical four-core, 8-GB computer.
+It was a Linux arm64 container on a 14-core, 24-GB macOS host.
+Docker confined it to VM logical CPUs 0-3, enforced a four-CPU aggregate quota and an 8-GiB hard memory limit, and `GOMAXPROCS=4` limited Go scheduling.
+This is credible constrained SC-007 evidence, but it does not validate native macOS packaging or the wider release matrix.
 
 ## 2026-08-20 T154 Quickstart Run
 
@@ -557,7 +622,7 @@ No project containers were present when the engine returned.
 | Project containers receive no Docker control path | PASS | Adoption E2E inspected every mount and environment and found no Docker socket, `/run/docker`, or `DOCKER_HOST` |
 | Offline setup/up/ps/endpoint/doctor/down/recovery behavior | PASS WITH REJECTING PROXY BOUNDARY | Cached-image security test and adoption E2E passed with standard proxy variables pointed at a rejecting local proxy; zero proxy requests were observed |
 | 10 environments, 100 endpoints, 100 command trials | PASS ON CURRENT HOST | `TestCommandLatencyDistributions`; all 100 `ps`, endpoint, and doctor trials completed under two seconds in 22.229s |
-| SC-007 reference-host performance criterion | BLOCKED | Current host has 14 logical CPUs and 24 GB RAM, not the required four logical CPUs and 8 GB reference configuration |
+| SC-007 reference-host performance criterion | PASS WITH CONSTRAINED ORBSTACK EVIDENCE | All 100 trials for each command passed in a container limited to four CPUs and 8 GiB, with `GOMAXPROCS=4`; see the physical-host caveat above |
 | Multi-project and parallel-environment release repetition | PASS ON CURRENT MATRIX ENTRY | Both E2Es passed 20/20; other release targets remain unavailable |
 | SC-006, SC-008, and SC-012 participant protocol | BLOCKED AFTER EVIDENCE CHECK | `usability-validation.md` is absent. The explicit file check failed, and no ten-participant timing, diagnostic, task-order, or preference evidence exists. Automated SC-008 scripts passed but do not replace participants. |
 | `codock uninstall` twice | PASS WITH INJECTED HOST OPERATIONS | CLI, daemon, maintenance, host-helper, and E2E uninstall tests passed attachment/idempotency, interruption resume, verified removal, conflict preservation, and project-data retention |
@@ -576,7 +641,7 @@ go test -tags=integration ./test/integration \
 
 The current-host quickstart inventory is complete: each item has a PASS, FAIL, or BLOCKED result backed by an attempted command or test.
 This closes T154 as an execution task, but it does not approve a release.
-The private-stream failure, exact volume crash-window gap, helper-backed host path, Docker restart gate, physical-peer gate, reference host, remaining release hosts, and participant protocols remain open.
+The private-stream failure, exact volume crash-window gap, helper-backed host path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
 
 ## Conclusions
 
