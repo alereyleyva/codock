@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/hosthelper"
+	"github.com/alereyleyva/codock/internal/logging"
 	"github.com/alereyleyva/codock/internal/platform"
 	"github.com/alereyleyva/codock/internal/reconcile"
 	"github.com/alereyleyva/codock/internal/state"
@@ -190,6 +192,18 @@ func TestRunDaemonClosesInjectedHostRuntime(t *testing.T) {
 	}
 }
 
+func TestActivateProductionHostRuntimeDoesNotBlockDaemonStartup(t *testing.T) {
+	var logs bytes.Buffer
+	runtime := &failingRuntimeActivator{err: errors.New("helper is not enrolled")}
+	activateProductionHostRuntime(context.Background(), runtime, logging.New(&logs, nil))
+	if runtime.calls != 1 {
+		t.Fatalf("activation calls = %d, want 1", runtime.calls)
+	}
+	if !strings.Contains(logs.String(), "host runtime activation deferred") {
+		t.Fatalf("logs = %q", logs.String())
+	}
+}
+
 func TestRunDaemonWiresProductionUninstallByDefault(t *testing.T) {
 	paths := daemonTestPaths(tempDaemonRoot(t))
 	host := &uninstallingHostRuntime{UnavailableHostRuntime: reconcile.NewUnavailableHostRuntime(nil)}
@@ -239,6 +253,16 @@ func TestRunDaemonWiresProductionUninstallByDefault(t *testing.T) {
 type closingHostRuntime struct {
 	*reconcile.UnavailableHostRuntime
 	closeCalls int
+}
+
+type failingRuntimeActivator struct {
+	calls int
+	err   error
+}
+
+func (runtime *failingRuntimeActivator) Activate(context.Context) error {
+	runtime.calls++
+	return runtime.err
 }
 
 type uninstallingHostRuntime struct {

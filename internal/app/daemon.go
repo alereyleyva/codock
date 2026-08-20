@@ -104,6 +104,7 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		authorizedUID = os.Getuid()
 	}
 	hostRuntime := options.HostRuntime
+	productionHostRuntime := false
 	if hostRuntime == nil {
 		mode := CurrentInstallMode()
 		if err := validateInstallMode(mode); err != nil {
@@ -117,9 +118,13 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 			return fmt.Errorf("initialize host runtime controller: %w", err)
 		}
 		hostRuntime = controller
+		productionHostRuntime = true
 	}
 	if closer, ok := hostRuntime.(interface{ Close() error }); ok {
 		defer func() { result = errors.Join(result, closer.Close()) }()
+	}
+	if productionHostRuntime {
+		activateProductionHostRuntime(ctx, hostRuntime.(runtimeActivator), logger)
 	}
 	upRunner := options.UpRunner
 	if upRunner == nil {
@@ -248,6 +253,12 @@ type activeInjectedRuntime struct{}
 
 func (activeInjectedRuntime) Activate(context.Context) error { return nil }
 func (activeInjectedRuntime) IsActive() bool                 { return true }
+
+func activateProductionHostRuntime(ctx context.Context, runtime runtimeActivator, logger *slog.Logger) {
+	if err := runtime.Activate(ctx); err != nil {
+		logger.WarnContext(ctx, "host runtime activation deferred", "error", err)
+	}
+}
 
 type daemonDockerEventSource struct{}
 
