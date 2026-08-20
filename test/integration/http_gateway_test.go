@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,19 +26,29 @@ func TestHTTPGateway(t *testing.T) {
 	secondSignals := newBackendSignals(t)
 	secondBackend := startGatewayBackend(t, "second", secondSignals)
 
-	gatewayAddress := unusedLoopbackAddress(t)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("prebind HTTP gateway listener: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ownedListener := &closeCountingListener{Listener: listener}
+	gatewayAddress := listener.Addr().String()
 	adminDirectory := filepath.Join(t.TempDir(), "runtime")
 	if err := os.Mkdir(adminDirectory, 0o700); err != nil {
 		t.Fatalf("create private admin directory: %v", err)
 	}
 	adminSocket := filepath.Join(adminDirectory, "caddy-admin.sock")
-	gateway, err := httpgateway.Start(httpgateway.Options{
-		ListenAddress:   gatewayAddress,
+	gateway, err := httpgateway.StartWithListener(httpgateway.Options{
 		AdminSocketPath: adminSocket,
 		GracePeriod:     5 * time.Second,
-	})
+	}, ownedListener)
 	if err != nil {
 		t.Fatalf("start HTTP gateway: %v", err)
+	}
+	secondListener, err := net.Listen("tcp4", gatewayAddress)
+	if err == nil {
+		_ = secondListener.Close()
+		t.Fatal("prebound gateway address unexpectedly allowed a second bind")
 	}
 	storageInfo, err := os.Stat(filepath.Join(adminDirectory, "caddy-storage"))
 	if err != nil || !storageInfo.IsDir() || storageInfo.Mode().Perm() != 0o700 {
@@ -183,6 +195,10 @@ func TestHTTPGateway(t *testing.T) {
 		if config.Admin.Listen != "unix/"+adminSocket+"|0600" {
 			t.Fatalf("admin listen = %q, want private Unix socket", config.Admin.Listen)
 		}
+		listeners := config.Apps.HTTP.Servers.Gateway.Listen
+		if len(listeners) != 1 || !strings.HasSuffix(listeners[0], "/"+gatewayAddress) || strings.Contains(listeners[0], "0.0.0.0") {
+			t.Fatalf("gateway listeners = %q, want only transferred loopback listener", listeners)
+		}
 		if !config.Apps.HTTP.Servers.Gateway.AutomaticHTTPS.Disabled {
 			t.Fatal("automatic HTTPS is enabled")
 		}
@@ -241,7 +257,72 @@ func TestHTTPGateway(t *testing.T) {
 		if err := gateway.Shutdown(ctx); err != nil {
 			t.Fatalf("second shutdown: %v", err)
 		}
+		if closeCalls := ownedListener.closeCalls.Load(); closeCalls != 1 {
+			t.Fatalf("transferred listener close calls = %d, want 1", closeCalls)
+		}
+		reboundListener, err := net.Listen("tcp4", gatewayAddress)
+		if err != nil {
+			t.Fatalf("rebind gateway address after shutdown: %v", err)
+		}
+		if err := reboundListener.Close(); err != nil {
+			t.Fatalf("close rebound gateway listener: %v", err)
+		}
 	})
+}
+
+func TestHTTPGatewayStartWithListenerClosesListenerOnFailure(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("prebind HTTP gateway listener: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ownedListener := &closeCountingListener{Listener: listener, fileErr: errors.New("descriptor unavailable")}
+	address := listener.Addr().String()
+	adminDirectory := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(adminDirectory, 0o700); err != nil {
+		t.Fatalf("create private admin directory: %v", err)
+	}
+	adminSocket := filepath.Join(adminDirectory, "caddy-admin.sock")
+
+	gateway, err := httpgateway.StartWithListener(httpgateway.Options{AdminSocketPath: adminSocket}, ownedListener)
+	if err == nil {
+		_ = gateway.Shutdown(context.Background())
+		t.Fatal("StartWithListener() error = nil, want Caddy listener construction error")
+	}
+	if gateway != nil {
+		t.Fatal("StartWithListener() gateway is non-nil after constructor failure")
+	}
+	if closeCalls := ownedListener.closeCalls.Load(); closeCalls != 1 {
+		t.Fatalf("transferred listener close calls = %d, want 1", closeCalls)
+	}
+	if _, err := os.Lstat(adminSocket); !os.IsNotExist(err) {
+		t.Fatalf("admin socket remains after constructor failure: %v", err)
+	}
+	reboundListener, err := net.Listen("tcp4", address)
+	if err != nil {
+		t.Fatalf("rebind gateway address after constructor failure: %v", err)
+	}
+	if err := reboundListener.Close(); err != nil {
+		t.Fatalf("close rebound gateway listener: %v", err)
+	}
+}
+
+type closeCountingListener struct {
+	net.Listener
+	closeCalls atomic.Int32
+	fileErr    error
+}
+
+func (listener *closeCountingListener) Close() error {
+	listener.closeCalls.Add(1)
+	return listener.Listener.Close()
+}
+
+func (listener *closeCountingListener) File() (*os.File, error) {
+	if listener.fileErr != nil {
+		return nil, listener.fileErr
+	}
+	return listener.Listener.(*net.TCPListener).File()
 }
 
 type gatewayAdminConfig struct {
@@ -252,6 +333,7 @@ type gatewayAdminConfig struct {
 		HTTP struct {
 			Servers struct {
 				Gateway struct {
+					Listen         []string `json:"listen"`
 					AutomaticHTTPS struct {
 						Disabled bool `json:"disable"`
 					} `json:"automatic_https"`

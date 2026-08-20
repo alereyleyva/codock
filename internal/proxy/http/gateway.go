@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,8 +23,9 @@ import (
 )
 
 const (
-	defaultGracePeriod = 5 * time.Second
-	requestTrackerID   = "codock-http-gateway"
+	defaultGracePeriod         = 5 * time.Second
+	requestTrackerID           = "codock-http-gateway"
+	transferredListenerNetwork = "codock_http_gateway"
 )
 
 type Options struct {
@@ -34,11 +36,22 @@ type Options struct {
 }
 
 type Gateway struct {
-	options Options
-	client  *stdhttp.Client
-	tracker *requestTracker
-	mu      sync.Mutex
-	closed  bool
+	options  Options
+	client   *stdhttp.Client
+	tracker  *requestTracker
+	listener *ownedListener
+	mu       sync.Mutex
+	closed   bool
+}
+
+type ownedListener struct {
+	net.Listener
+	closeOnce sync.Once
+	closeErr  error
+}
+
+type fileListener interface {
+	File() (*os.File, error)
 }
 
 type requestTracker struct {
@@ -59,8 +72,11 @@ var gatewayOwner struct {
 
 var requestTrackers sync.Map
 
+var transferredListeners sync.Map
+
 func init() {
 	caddy.RegisterModule(requestTrackingHandler{})
+	caddy.RegisterNetwork(transferredListenerNetwork, provideTransferredListener)
 }
 
 func (requestTrackingHandler) CaddyModule() caddy.ModuleInfo {
@@ -90,6 +106,35 @@ func Start(options Options) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
+	listener, err := net.Listen("tcp4", normalizedOptions.ListenAddress)
+	if err != nil {
+		return nil, fmt.Errorf("bind HTTP gateway listener: %w", err)
+	}
+	return StartWithListener(normalizedOptions, listener)
+}
+
+// StartWithListener takes ownership of listener and closes it on constructor failure or during Shutdown.
+func StartWithListener(options Options, listener net.Listener) (_ *Gateway, err error) {
+	if listener == nil {
+		return nil, errors.New("HTTP gateway listener is required")
+	}
+	owned := &ownedListener{Listener: listener}
+	defer func() {
+		if err != nil {
+			if closeErr := owned.close(); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("close HTTP gateway listener after constructor failure: %w", closeErr))
+			}
+		}
+	}()
+
+	normalizedOptions, err := normalizeListenerOptions(options, listener)
+	if err != nil {
+		return nil, err
+	}
+	return startWithListener(normalizedOptions, owned)
+}
+
+func startWithListener(normalizedOptions Options, listener *ownedListener) (*Gateway, error) {
 	gatewayOwner.Lock()
 	defer gatewayOwner.Unlock()
 	if gatewayOwner.active != nil {
@@ -108,14 +153,19 @@ func Start(options Options) (*Gateway, error) {
 
 	tracker := newRequestTracker()
 	gateway := &Gateway{
-		options: normalizedOptions,
-		client:  adminClient(normalizedOptions.AdminSocketPath),
-		tracker: tracker,
+		options:  normalizedOptions,
+		client:   adminClient(normalizedOptions.AdminSocketPath),
+		tracker:  tracker,
+		listener: listener,
+	}
+	if _, loaded := transferredListeners.LoadOrStore(normalizedOptions.ListenAddress, listener); loaded {
+		return nil, errors.New("HTTP gateway listener is already registered")
 	}
 	requestTrackers.Store(requestTrackerID, tracker)
 	if err := caddy.Run(gatewayConfig(normalizedOptions, nil, true, requestTrackerID)); err != nil {
 		requestTrackers.Delete(requestTrackerID)
 		_ = caddy.Stop()
+		transferredListeners.CompareAndDelete(normalizedOptions.ListenAddress, listener)
 		_ = os.Remove(normalizedOptions.AdminSocketPath)
 		return nil, fmt.Errorf("start embedded Caddy gateway: %w", err)
 	}
@@ -161,6 +211,10 @@ func (gateway *Gateway) Shutdown(ctx context.Context) error {
 	}
 	if err := caddy.Stop(); err != nil {
 		shutdownErrors = append(shutdownErrors, fmt.Errorf("stop embedded Caddy gateway: %w", err))
+	}
+	transferredListeners.CompareAndDelete(gateway.options.ListenAddress, gateway.listener)
+	if err := gateway.listener.close(); err != nil {
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("close HTTP gateway listener: %w", err))
 	}
 	if err := gateway.tracker.wait(ctx); err != nil {
 		shutdownErrors = append(shutdownErrors, fmt.Errorf("wait for active HTTP requests: %w", err))
@@ -236,6 +290,66 @@ func normalizeOptions(options Options) (Options, error) {
 		options.GracePeriod = defaultGracePeriod
 	}
 	return options, nil
+}
+
+func normalizeListenerOptions(options Options, listener net.Listener) (Options, error) {
+	if _, ok := listener.(fileListener); !ok {
+		return Options{}, errors.New("HTTP gateway listener must expose its file descriptor")
+	}
+	if listener.Addr() == nil || (listener.Addr().Network() != "tcp" && listener.Addr().Network() != "tcp4") {
+		return Options{}, errors.New("HTTP gateway listener must use TCP")
+	}
+	address, err := netip.ParseAddrPort(listener.Addr().String())
+	if err != nil || address.Addr() != netip.MustParseAddr("127.0.0.1") || address.Port() == 0 {
+		return Options{}, errors.New("HTTP gateway listener must be bound to 127.0.0.1")
+	}
+	if options.ListenAddress == "" {
+		options.ListenAddress = address.String()
+	}
+	normalizedOptions, err := normalizeOptions(options)
+	if err != nil {
+		return Options{}, err
+	}
+	if normalizedOptions.ListenAddress != address.String() {
+		return Options{}, errors.New("HTTP gateway listen address does not match the provided listener")
+	}
+	return normalizedOptions, nil
+}
+
+func provideTransferredListener(_ context.Context, network, host, portRange string, portOffset uint, _ net.ListenConfig) (any, error) {
+	if network != transferredListenerNetwork || portOffset != 0 || strings.Contains(portRange, "-") {
+		return nil, errors.New("invalid transferred HTTP gateway listener address")
+	}
+	address := net.JoinHostPort(host, portRange)
+	value, ok := transferredListeners.Load(address)
+	if !ok {
+		return nil, fmt.Errorf("transferred HTTP gateway listener %s is unavailable", address)
+	}
+	return value.(*ownedListener).duplicate()
+}
+
+func (listener *ownedListener) duplicate() (net.Listener, error) {
+	file, err := listener.Listener.(fileListener).File()
+	if err != nil {
+		return nil, fmt.Errorf("duplicate transferred HTTP gateway listener descriptor: %w", err)
+	}
+	duplicate, duplicateErr := net.FileListener(file)
+	closeErr := file.Close()
+	if duplicateErr != nil {
+		return nil, fmt.Errorf("create Caddy listener from transferred descriptor: %w", duplicateErr)
+	}
+	if closeErr != nil {
+		_ = duplicate.Close()
+		return nil, fmt.Errorf("close intermediate HTTP gateway listener descriptor: %w", closeErr)
+	}
+	return duplicate, nil
+}
+
+func (listener *ownedListener) close() error {
+	listener.closeOnce.Do(func() {
+		listener.closeErr = listener.Listener.Close()
+	})
+	return listener.closeErr
 }
 
 func newRequestTracker() *requestTracker {

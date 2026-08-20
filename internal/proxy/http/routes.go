@@ -75,7 +75,7 @@ func gatewayConfig(options Options, routes []Route, adminEnabled bool, trackerID
 		GracePeriod: caddy.Duration(options.GracePeriod),
 		Servers: map[string]*caddyhttp.Server{
 			"gateway": {
-				Listen:    []string{options.ListenAddress},
+				Listen:    []string{transferredListenerNetwork + "/" + options.ListenAddress},
 				Protocols: []string{"h1"},
 				Routes:    caddyRoutes(routes, trackerID),
 				AutoHTTPS: &caddyhttp.AutoHTTPSConfig{Disabled: true},
