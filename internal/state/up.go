@@ -228,7 +228,9 @@ func (store *Store) persistAcceptedServices(ctx context.Context, accepted Accept
 
 func (store *Store) persistAcceptedEndpoints(ctx context.Context, accepted AcceptedUp) (map[domain.ID]domain.ID, error) {
 	persistedIDs := make(map[domain.ID]domain.ID, len(accepted.Endpoints))
+	acceptedNames := make(map[string]struct{}, len(accepted.Endpoints))
 	for _, endpoint := range accepted.Endpoints {
+		acceptedNames[endpoint.LogicalName] = struct{}{}
 		var currentID domain.ID
 		err := store.queryRow(ctx, `SELECT id FROM endpoints WHERE environment_id = ? AND logical_name = ?`, accepted.EnvironmentID, endpoint.LogicalName).Scan(&currentID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -261,6 +263,22 @@ func (store *Store) persistAcceptedEndpoints(ctx context.Context, accepted Accep
 			return nil, fmt.Errorf("persist accepted endpoint %q: %w", endpoint.LogicalName, err)
 		}
 		persistedIDs[endpoint.ID] = current.ID
+	}
+	retained, err := store.EndpointsByEnvironment(ctx, accepted.EnvironmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load retained endpoints: %w", err)
+	}
+	for _, endpoint := range retained {
+		if _, desired := acceptedNames[endpoint.LogicalName]; desired || endpoint.Status == domain.EndpointStatusRemoved {
+			continue
+		}
+		removedAt := accepted.Project.UpdatedAt
+		if removedAt.Before(endpoint.UpdatedAt) {
+			removedAt = endpoint.UpdatedAt
+		}
+		if err := store.exec(ctx, `UPDATE endpoints SET upstream_host_ip = NULL, upstream_host_port = NULL, status = 'removed', reason_code = NULL, reason_message = NULL, updated_at = ? WHERE id = ?`, encodeTime(removedAt), endpoint.ID); err != nil {
+			return nil, fmt.Errorf("remove omitted endpoint %q: %w", endpoint.LogicalName, err)
+		}
 	}
 	return persistedIDs, nil
 }

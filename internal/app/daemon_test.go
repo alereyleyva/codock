@@ -13,8 +13,38 @@ import (
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
 	"github.com/alereyleyva/codock/internal/platform"
+	"github.com/alereyleyva/codock/internal/reconcile"
 	"github.com/alereyleyva/codock/internal/state"
 )
+
+func TestDaemonDoctorUsesHostHealthHooks(t *testing.T) {
+	host := &diagnosticHost{UnavailableHostRuntime: reconcile.NewUnavailableHostRuntime(errors.New("unavailable"))}
+	runner := daemonDoctorRunner(platform.Paths{}, host, nil)
+	for _, check := range runner.Checks {
+		if check.Name() == "gateway" || check.Name() == "tcp_forwarding" {
+			_ = check.Run(context.Background())
+		}
+	}
+	if host.gatewayChecks != 1 || host.tcpChecks != 1 {
+		t.Fatalf("host health checks = gateway:%d TCP:%d, want 1 each", host.gatewayChecks, host.tcpChecks)
+	}
+}
+
+type diagnosticHost struct {
+	*reconcile.UnavailableHostRuntime
+	gatewayChecks int
+	tcpChecks     int
+}
+
+func (host *diagnosticHost) GatewayHealth(context.Context) error {
+	host.gatewayChecks++
+	return errors.New("gateway unhealthy")
+}
+
+func (host *diagnosticHost) TCPHealth(context.Context) error {
+	host.tcpChecks++
+	return errors.New("TCP unhealthy")
+}
 
 func TestRunDaemonOwnsLifecycle(t *testing.T) {
 	paths := daemonTestPaths(tempDaemonRoot(t))

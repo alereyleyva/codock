@@ -140,6 +140,41 @@ func TestPersistAcceptedUpPreservesStableIdentities(t *testing.T) {
 	}
 }
 
+func TestPersistAcceptedUpMarksOmittedEndpointsRemoved(t *testing.T) {
+	ctx := context.Background()
+	store := openAcceptedUpStore(t)
+	first := fixtureAcceptedUp(1)
+	if err := store.PersistAcceptedUp(ctx, first); err != nil {
+		t.Fatalf("persist first accepted up: %v", err)
+	}
+	setAcceptedGeneration(t, store, 2)
+	second := fixtureAcceptedUp(2)
+	second.Endpoints = nil
+	second.Allocations = nil
+	second.Artifacts[0].ID = "artifact-2"
+	if err := store.PersistAcceptedUp(ctx, second); err != nil {
+		t.Fatalf("persist accepted up without endpoint: %v", err)
+	}
+
+	endpoint, err := store.Endpoint(ctx, first.Endpoints[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Status != domain.EndpointStatusRemoved || endpoint.UpstreamHostIP != nil {
+		t.Fatalf("omitted endpoint = %+v", endpoint)
+	}
+	snapshots, err := store.DesiredUpEndpoints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshots[first.EnvironmentID]; len(got) != 0 {
+		t.Fatalf("hydrated omitted endpoints = %+v", got)
+	}
+	if _, err := store.IPAllocation(ctx, first.Endpoints[0].ID); err != nil {
+		t.Fatalf("retained omitted endpoint allocation: %v", err)
+	}
+}
+
 func TestPersistAcceptedUpRejectsGenerationMismatchWithoutWrites(t *testing.T) {
 	tests := []struct {
 		name    string

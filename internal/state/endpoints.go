@@ -45,6 +45,44 @@ func (store *Store) EndpointsByEnvironment(ctx context.Context, environmentID do
 	return endpoints, nil
 }
 
+func (store *Store) DesiredUpEndpoints(ctx context.Context) (map[domain.ID][]domain.Endpoint, error) {
+	rows, err := store.queryRows(ctx, `SELECT id FROM environments WHERE desired_state = 'up' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var environmentIDs []domain.ID
+	for rows.Next() {
+		var environmentID domain.ID
+		if err := rows.Scan(&environmentID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		environmentIDs = append(environmentIDs, environmentID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	snapshots := make(map[domain.ID][]domain.Endpoint, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		endpoints, err := store.EndpointsByEnvironment(ctx, environmentID)
+		if err != nil {
+			return nil, err
+		}
+		desired := make([]domain.Endpoint, 0, len(endpoints))
+		for _, endpoint := range endpoints {
+			if endpoint.Status != domain.EndpointStatusRemoved {
+				desired = append(desired, endpoint)
+			}
+		}
+		snapshots[environmentID] = desired
+	}
+	return snapshots, nil
+}
+
 func (store *Store) CreateEndpoint(ctx context.Context, endpoint domain.Endpoint) error {
 	if err := endpoint.Validate(); err != nil {
 		return err

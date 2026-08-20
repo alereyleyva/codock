@@ -184,9 +184,9 @@ func daemonDoctorRunner(paths platform.Paths, hostRuntime reconcile.HostRuntime,
 	boundaries.RetainedRoots = operations.DiagnosticRetainedRoots
 	boundaries.Endpoints = operations.DiagnosticEndpoints
 	boundaries.Resolver = operations.DiagnosticResolver
-	if _, unavailable := hostRuntime.(*reconcile.UnavailableHostRuntime); !unavailable {
-		boundaries.Gateway = func(context.Context) error { return nil }
-		boundaries.TCP = func(context.Context) error { return nil }
+	if health, available := hostRuntime.(reconcile.HostHealth); available {
+		boundaries.Gateway = health.GatewayHealth
+		boundaries.TCP = health.TCPHealth
 	}
 	return diagnostics.NewRunner(diagnostics.SystemChecks(boundaries)...)
 }
