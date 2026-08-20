@@ -51,6 +51,8 @@ func TestInitialMigrationCreatesEveryEntity(t *testing.T) {
 		"environment_tombstones",
 		"environment_hostname_claims",
 		"external_checkpoints",
+		"installation_maintenance",
+		"maintenance_queue",
 	}
 	for _, table := range want {
 		var count int

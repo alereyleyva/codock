@@ -75,6 +75,9 @@ func (store *Store) SubmitDown(ctx context.Context, submission DownSubmission) (
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := tx.ensureEnvironmentMutationIntake(ctx); err != nil {
+			return err
+		}
 
 		environment, project, err := tx.selectDownEnvironment(ctx, submission)
 		if errors.Is(err, ErrEnvironmentNotTracked) && submission.Forget {

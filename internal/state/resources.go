@@ -12,6 +12,9 @@ func (store *Store) CreateManagedResource(ctx context.Context, resource domain.M
 	if err := resource.Validate(); err != nil {
 		return err
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return err
+	}
 	metadata, err := encodeJSON(resource.Metadata)
 	if err != nil {
 		return err
@@ -44,6 +47,9 @@ func (store *Store) CreateVolumeClaim(ctx context.Context, claim domain.VolumeCl
 	if err := claim.Validate(); err != nil {
 		return err
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return err
+	}
 	return store.exec(ctx, `INSERT INTO volume_claims (id, environment_id, compose_key, docker_volume_id, class, ownership_token, created_at, last_observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		claim.ID, claim.EnvironmentID, claim.ComposeKey, nullableString(claim.DockerVolumeID), claim.Class, nullableString(claim.OwnershipToken), encodeTime(claim.CreatedAt), encodeTime(claim.LastObservedAt))
 }
@@ -68,6 +74,9 @@ func (store *Store) VolumeClaim(ctx context.Context, id domain.ID) (domain.Volum
 
 func (store *Store) CreateGeneratedArtifact(ctx context.Context, artifact domain.GeneratedArtifact) error {
 	if err := artifact.Validate(); err != nil {
+		return err
+	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
 		return err
 	}
 	return store.exec(ctx, `INSERT INTO generated_artifacts (id, environment_id, kind, path, content_digest, generation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -120,6 +129,9 @@ func (store *Store) GeneratedArtifactsByEnvironment(ctx context.Context, environ
 
 func (store *Store) CreateHostChangeReceipt(ctx context.Context, receipt domain.HostChangeReceipt) error {
 	if err := receipt.Validate(); err != nil {
+		return err
+	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
 		return err
 	}
 	return store.exec(ctx, `INSERT INTO host_change_receipts (id, installation_id, kind, receipt_id, generation, observed_digest, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,

@@ -10,6 +10,9 @@ func (store *Store) CreateProject(ctx context.Context, project domain.Project) e
 	if err := project.Validate(); err != nil {
 		return err
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return err
+	}
 	return store.exec(ctx, `INSERT INTO projects (id, installation_id, slug, root_path, manifest_path, manifest_digest, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		project.ID, project.InstallationID, project.Slug, project.RootPath, project.ManifestPath, project.ManifestDigest, encodeTime(project.CreatedAt), encodeTime(project.UpdatedAt))
 }

@@ -12,6 +12,9 @@ func (store *Store) CreateEnvironment(ctx context.Context, environment domain.En
 	if err := environment.Validate(); err != nil {
 		return err
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return err
+	}
 	return store.exec(ctx, `INSERT INTO environments (id, project_id, name, installation_id, project_slug, compose_project_name, desired_state, desired_generation, latest_requested_generation, observed_generation, status, status_reason_code, status_message, last_reconciled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		environment.ID, environment.ProjectID, environment.Name, environment.InstallationID, environment.ProjectSlug, environment.ComposeProjectName, environment.DesiredState, environment.DesiredGeneration, environment.LatestRequestedGeneration, environment.ObservedGeneration, environment.Status, nullableString(string(environment.StatusReasonCode)), nullableString(environment.StatusMessage), nullableTime(environment.LastReconciledAt), encodeTime(environment.CreatedAt), encodeTime(environment.UpdatedAt))
 }
@@ -38,6 +41,9 @@ func (store *Store) Environment(ctx context.Context, id domain.ID) (domain.Envir
 
 func (store *Store) CreateService(ctx context.Context, service domain.Service) error {
 	if err := service.Validate(); err != nil {
+		return err
+	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
 		return err
 	}
 	containerIDs, err := encodeJSON(service.ContainerIDs)

@@ -28,6 +28,9 @@ func (store *Store) PrecommitVolumeClaims(ctx context.Context, environmentID dom
 	if ctx == nil || environmentID == "" || createdAt.IsZero() {
 		return nil, errors.New("volume claim context, environment, and timestamp are required")
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return nil, err
+	}
 	ordered := append([]VolumeDeclaration(nil), declarations...)
 	sort.Slice(ordered, func(left, right int) bool { return ordered[left].ComposeKey < ordered[right].ComposeKey })
 	seen := make(map[string]struct{}, len(ordered))

@@ -49,6 +49,9 @@ func (store *Store) CreateEndpoint(ctx context.Context, endpoint domain.Endpoint
 	if err := endpoint.Validate(); err != nil {
 		return err
 	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
+		return err
+	}
 	var upstreamIP any
 	var upstreamPort any
 	if endpoint.UpstreamHostIP != nil {
@@ -93,6 +96,9 @@ func (store *Store) Endpoint(ctx context.Context, id domain.ID) (domain.Endpoint
 
 func (store *Store) CreateIPAllocation(ctx context.Context, allocation domain.IPAllocation) error {
 	if err := allocation.Validate(); err != nil {
+		return err
+	}
+	if err := store.ensureResourceCreationAllowed(ctx); err != nil {
 		return err
 	}
 	return store.exec(ctx, `INSERT INTO ip_allocations (endpoint_id, address, allocation_version, allocated_at, released_at) VALUES (?, ?, ?, ?, ?)`,

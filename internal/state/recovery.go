@@ -18,7 +18,7 @@ type RecoverySubmission struct {
 }
 
 func (store *Store) RestorableEnvironmentIDs(ctx context.Context) ([]domain.ID, error) {
-	rows, err := store.query(ctx, `SELECT id FROM environments WHERE desired_state = 'up' AND desired_generation > 0 ORDER BY updated_at, id`)
+	rows, err := store.query(ctx, `SELECT id FROM environments WHERE desired_state = 'up' AND desired_generation > 0 AND EXISTS (SELECT 1 FROM installation_maintenance WHERE environment_intake_open = 1 AND lock_operation_id IS NULL) ORDER BY updated_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,6 +40,9 @@ func (store *Store) QueueRecovery(ctx context.Context, submission RecoverySubmis
 	}
 	created := false
 	err := store.Transaction(ctx, func(tx *Store) error {
+		if err := tx.ensureEnvironmentMutationIntake(ctx); err != nil {
+			return err
+		}
 		environment, err := tx.Environment(ctx, submission.EnvironmentID)
 		if err != nil {
 			return err
@@ -74,6 +77,9 @@ func (store *Store) StartOrResumeRecoveryOperation(ctx context.Context, operatio
 	var environment domain.Environment
 	var project domain.Project
 	err := store.Transaction(ctx, func(tx *Store) error {
+		if err := tx.ensureResourceCreationAllowed(ctx); err != nil {
+			return err
+		}
 		var err error
 		operation, err = tx.Operation(ctx, operationID)
 		if err != nil {

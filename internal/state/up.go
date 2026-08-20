@@ -31,6 +31,9 @@ func (store *Store) PersistAcceptedUp(ctx context.Context, accepted AcceptedUp) 
 		return err
 	}
 	return store.Transaction(ctx, func(tx *Store) error {
+		if err := tx.ensureResourceCreationAllowed(ctx); err != nil {
+			return err
+		}
 		environment, err := tx.Environment(ctx, accepted.EnvironmentID)
 		if err != nil {
 			return fmt.Errorf("load accepted up environment: %w", err)

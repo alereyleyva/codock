@@ -76,6 +76,9 @@ func (store *Store) SubmitUp(ctx context.Context, submission UpSubmission) (Subm
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := tx.ensureEnvironmentMutationIntake(ctx); err != nil {
+			return err
+		}
 
 		composeProjectName, err := domain.ComposeProjectName(submission.Project, submission.Environment)
 		if err != nil {
@@ -128,6 +131,9 @@ func (store *Store) StartOrResumeUpOperation(ctx context.Context, operationID do
 	var environment domain.Environment
 	var project domain.Project
 	err := store.Transaction(ctx, func(tx *Store) error {
+		if err := tx.ensureResourceCreationAllowed(ctx); err != nil {
+			return err
+		}
 		var err error
 		operation, err = tx.Operation(ctx, operationID)
 		if err != nil {
