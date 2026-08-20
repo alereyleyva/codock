@@ -90,6 +90,9 @@ func runSetup(ctx context.Context, args []string, stdout, stderr io.Writer, depe
 			if operation.Status == domain.OperationStatusSucceeded && operation.Result.Setup.Status == reconcile.SetupStatusReady {
 				return 0
 			}
+			if operation.Problem != nil {
+				renderProblemHuman(stderr, operation.Problem)
+			}
 			return 1
 		}
 		if operation.Phase != "" && operation.Phase != lastPhase {

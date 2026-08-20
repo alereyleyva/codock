@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/reconcile"
@@ -65,6 +66,29 @@ func TestProductionSetupRequestsExactSourceHelperEnrollmentAndActivatesRuntime(t
 	}
 	if activator.calls != 1 {
 		t.Fatalf("runtime activations = %d, want 1", activator.calls)
+	}
+}
+
+func TestProductionHelperEnrollmentWaitsForHelperSocketAfterServiceActivation(t *testing.T) {
+	activator := &setupRuntimeActivator{}
+	attempts := 0
+	adapter := &productionHelperEnrollment{
+		runtime: activator,
+		verify: func(context.Context) error {
+			attempts++
+			if attempts < 3 {
+				return errors.New("helper socket is not ready")
+			}
+			return nil
+		},
+		startupTimeout: 100 * time.Millisecond,
+		retryInterval:  time.Millisecond,
+	}
+	if _, err := adapter.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 3 || activator.calls != 1 {
+		t.Fatalf("verification attempts = %d, activations = %d", attempts, activator.calls)
 	}
 }
 

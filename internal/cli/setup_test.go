@@ -65,6 +65,22 @@ func TestSetupJSONWritesExactlyOneResultToStdoutAndNoPreviewText(t *testing.T) {
 	}
 }
 
+func TestSetupRendersFailedOperationProblem(t *testing.T) {
+	problem := domain.NewProblem(domain.ErrorCodeCapabilityUnavailable, "The host helper socket was not ready.", "host_helper", "Retry setup after the helper starts.", nil)
+	client := &setupClientStub{operation: &daemon.OperationResponse{
+		ID: "setup-operation", Action: domain.OperationActionSetup, Status: domain.OperationStatusFailed,
+		Result:  &daemon.OperationResult{Setup: &daemon.SetupResponse{Status: reconcile.SetupStatusFailed}},
+		Problem: problem,
+	}}
+	var stdout, stderr bytes.Buffer
+	exit := runSetup(context.Background(), nil, &stdout, &stderr, setupDependencies{
+		client: client, requestID: func() string { return "request-1" }, wait: func(context.Context) error { return nil },
+	})
+	if exit != 1 || !strings.Contains(stdout.String(), "Codock setup failed.") || !strings.Contains(stderr.String(), problem.Message) || !strings.Contains(stderr.String(), problem.Remediation) {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", exit, stdout.String(), stderr.String())
+	}
+}
+
 func TestSetupElevationAcceptsOnlyFixedHelperEnrollment(t *testing.T) {
 	_, paths, err := hosthelper.DefaultRuntimeProfile(app.CurrentInstallMode())
 	if err != nil {
@@ -89,8 +105,9 @@ func TestSetupElevationAcceptsOnlyFixedHelperEnrollment(t *testing.T) {
 }
 
 type setupClientStub struct {
-	preview daemon.SetupPreviewResponse
-	events  *[]string
+	preview   daemon.SetupPreviewResponse
+	events    *[]string
+	operation *daemon.OperationResponse
 }
 
 func (client *setupClientStub) PreviewSetup(context.Context) (daemon.SetupPreviewResponse, error) {
@@ -105,6 +122,9 @@ func (client *setupClientStub) SubmitSetup(context.Context, daemon.SetupRequest)
 
 func (client *setupClientStub) Operation(context.Context, string) (daemon.OperationResponse, error) {
 	client.record("poll")
+	if client.operation != nil {
+		return *client.operation, nil
+	}
 	changes := make([]reconcile.SetupChange, len(client.preview.Changes))
 	for index, change := range client.preview.Changes {
 		changes[index] = reconcile.SetupChange{Name: change.Name, Description: change.Description, Privileged: change.Privileged, Status: reconcile.SetupChangeApplied}

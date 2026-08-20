@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/docker"
@@ -105,6 +106,7 @@ func newProductionSetupReconciler(options productionSetupOptions) (*reconcile.Se
 	paths := &productionPrivatePaths{paths: options.Paths, uid: options.AuthorizedUID}
 	helper := &productionHelperEnrollment{
 		runtime: options.Runtime, verify: options.VerifyHelper,
+		startupTimeout: 5 * time.Second, retryInterval: 50 * time.Millisecond,
 		elevation: reconcile.ElevationRequest{Executable: helperPaths.HelperPath, Arguments: []string{
 			"enroll", "--installation", options.InstallationID, "--uid", strconv.Itoa(options.AuthorizedUID), "--loopback-cidr", options.LoopbackCIDR,
 		}},
@@ -172,9 +174,11 @@ func (adapter *productionPrivatePaths) ready() bool {
 }
 
 type productionHelperEnrollment struct {
-	runtime   runtimeActivator
-	verify    func(context.Context) error
-	elevation reconcile.ElevationRequest
+	runtime        runtimeActivator
+	verify         func(context.Context) error
+	elevation      reconcile.ElevationRequest
+	startupTimeout time.Duration
+	retryInterval  time.Duration
 }
 
 func (adapter *productionHelperEnrollment) Preview(ctx context.Context) ([]reconcile.SetupChange, error) {
@@ -190,7 +194,7 @@ func (adapter *productionHelperEnrollment) Preview(ctx context.Context) ([]recon
 }
 
 func (adapter *productionHelperEnrollment) Apply(ctx context.Context) ([]reconcile.SetupChange, error) {
-	if err := adapter.verify(ctx); err != nil {
+	if err := waitForHelperStartup(ctx, adapter.verify, adapter.startupTimeout, adapter.retryInterval); err != nil {
 		return nil, fmt.Errorf("verify enrolled host helper: %w", err)
 	}
 	wasActive := false
@@ -205,6 +209,33 @@ func (adapter *productionHelperEnrollment) Apply(ctx context.Context) ([]reconci
 		status = reconcile.SetupChangeUnchanged
 	}
 	return []reconcile.SetupChange{{Name: "host_helper", Description: "Verify and activate the enrolled host helper", Status: status}}, nil
+}
+
+func waitForHelperStartup(ctx context.Context, verify func(context.Context) error, timeout, interval time.Duration) error {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	if interval <= 0 {
+		interval = 50 * time.Millisecond
+	}
+	startupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		err := verify(startupCtx)
+		if err == nil {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-startupCtx.Done():
+			timer.Stop()
+			if ctx.Err() != nil {
+				return errors.Join(err, ctx.Err())
+			}
+			return err
+		case <-timer.C:
+		}
+	}
 }
 
 type productionUserService struct {
