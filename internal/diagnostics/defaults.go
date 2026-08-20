@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/alereyleyva/codock/internal/docker"
@@ -51,20 +52,39 @@ func DefaultBoundaries(paths platform.Paths) Boundaries {
 		TCP:           unavailableProbe,
 		RetainedRoots: func(context.Context) error { return nil },
 		Endpoints:     func(context.Context) error { return nil },
-		VPN: func(context.Context) (bool, error) {
-			interfaces, err := net.Interfaces()
-			if err != nil {
-				return false, err
-			}
-			for _, networkInterface := range interfaces {
-				name := strings.ToLower(networkInterface.Name)
-				if strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "tap") || strings.HasPrefix(name, "wg") {
-					return true, nil
-				}
-			}
-			return false, nil
-		},
+		VPN:           vpnOverlap,
 	}
+}
+
+func vpnOverlap(ctx context.Context) (bool, error) {
+	if runtime.GOOS == "darwin" {
+		output, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "127.80.255.254").Output()
+		if err != nil {
+			return false, err
+		}
+		return darwinRouteOverlap(output)
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false, err
+	}
+	for _, networkInterface := range interfaces {
+		name := strings.ToLower(networkInterface.Name)
+		if strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "tap") || strings.HasPrefix(name, "wg") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func darwinRouteOverlap(output []byte) (bool, error) {
+	fields := strings.Fields(string(output))
+	for index := 0; index+1 < len(fields); index++ {
+		if fields[index] == "interface:" {
+			return fields[index+1] != "lo0", nil
+		}
+	}
+	return false, errors.New("route output omitted its interface")
 }
 
 func listenProbe(address string) func(context.Context) error {
