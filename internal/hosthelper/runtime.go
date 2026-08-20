@@ -388,7 +388,7 @@ func finalizeFixedRuntime(profile RuntimeProfile, paths RuntimePaths, startComma
 		}
 	}
 	if startCommand == nil {
-		startCommand = startDetachedCommand
+		startCommand = runFinalCommand
 	}
 	if profile.GOOS == "darwin" {
 		cleanupErrors = append(cleanupErrors, startCommand("/bin/launchctl", "bootout", "system/"+profile.Namespace))
@@ -398,10 +398,6 @@ func finalizeFixedRuntime(profile RuntimeProfile, paths RuntimePaths, startComma
 	return errors.Join(cleanupErrors...)
 }
 
-func startDetachedCommand(name string, arguments ...string) error {
-	command := exec.Command(name, arguments...)
-	if err := command.Start(); err != nil {
-		return err
-	}
-	return command.Process.Release()
+func runFinalCommand(name string, arguments ...string) error {
+	return exec.Command(name, arguments...).Run()
 }
