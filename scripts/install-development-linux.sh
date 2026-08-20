@@ -112,7 +112,9 @@ STATE_DIRECTORY=/var/lib/codock-source
 [ ! -L "$HELPER_PATH" ] || fail "refusing symbolic-link helper path: $HELPER_PATH"
 [ ! -L "$SERVICE_PATH" ] || fail "refusing symbolic-link service path: $SERVICE_PATH"
 [ ! -L "$STATE_DIRECTORY" ] || fail "refusing symbolic-link state directory: $STATE_DIRECTORY"
-sudo -v || fail 'administrator authorization is required to install the source host helper'
+if ! sudo -n true 2>/dev/null; then
+  sudo -v || fail 'administrator authorization is required to install the source host helper'
+fi
 LOAD_STATE=$(sudo systemctl show --property=LoadState --value "$HELPER_SERVICE") || fail 'cannot inspect the existing source host-helper service'
 case "$LOAD_STATE" in
   ''|not-found) ;;
