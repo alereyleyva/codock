@@ -203,7 +203,7 @@ func TestHostHelperLoopbackAdapterUsesInjectedRunner(t *testing.T) {
 	calls := harness.runner.Calls()
 	switch runtime.GOOS {
 	case "darwin":
-		if !slices.Contains(calls, "/sbin/ifconfig lo0 inet 127.80.20.14 alias") {
+		if !slices.Contains(calls, "/sbin/ifconfig lo0 inet 127.80.20.14 netmask 255.255.255.255 alias") {
 			t.Fatalf("runner calls = %v", calls)
 		}
 	case "linux":

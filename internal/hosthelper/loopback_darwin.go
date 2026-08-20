@@ -23,7 +23,10 @@ func (adapter *darwinLoopbackAdapter) Reconcile(ctx context.Context, previous, d
 	observed := observedDarwinAliases(string(output))
 	changed := false
 	for _, address := range previous {
-		if address == "127.0.0.1" || slices.Contains(desired, address) || !slices.Contains(observed, address) {
+		if address == "127.0.0.1" || slices.Contains(desired, address) {
+			continue
+		}
+		if _, exists := observed[address]; !exists {
 			continue
 		}
 		if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "-alias"); err != nil {
@@ -32,10 +35,20 @@ func (adapter *darwinLoopbackAdapter) Reconcile(ctx context.Context, previous, d
 		changed = true
 	}
 	for _, address := range desired {
-		if address == "127.0.0.1" || slices.Contains(observed, address) {
+		if address == "127.0.0.1" {
 			continue
 		}
-		if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "alias"); err != nil {
+		mask, exists := observed[address]
+		if exists && mask == "0xffffffff" {
+			continue
+		}
+		if exists {
+			if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "-alias"); err != nil {
+				return false, fmt.Errorf("replace loopback alias %s: %w: %s", address, err, output)
+			}
+			changed = true
+		}
+		if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "netmask", "255.255.255.255", "alias"); err != nil {
 			return false, fmt.Errorf("add loopback alias %s: %w: %s", address, err, output)
 		}
 		changed = true
@@ -43,12 +56,16 @@ func (adapter *darwinLoopbackAdapter) Reconcile(ctx context.Context, previous, d
 	return changed, nil
 }
 
-func observedDarwinAliases(output string) []string {
-	var addresses []string
+func observedDarwinAliases(output string) map[string]string {
+	addresses := make(map[string]string)
 	fields := strings.Fields(output)
-	for index := 0; index+1 < len(fields); index++ {
+	for index := 0; index+3 < len(fields); index++ {
 		if fields[index] == "inet" {
-			addresses = append(addresses, fields[index+1])
+			mask := ""
+			if fields[index+2] == "netmask" {
+				mask = fields[index+3]
+			}
+			addresses[fields[index+1]] = mask
 		}
 	}
 	return addresses
