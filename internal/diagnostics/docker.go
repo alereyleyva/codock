@@ -73,7 +73,11 @@ func dockerChecks(dockerBoundary func(context.Context) (DockerState, error), com
 
 func versionAtLeast(value string, wantMajor, wantMinor, wantPatch int) bool {
 	value = strings.TrimSpace(strings.TrimPrefix(value, "v"))
-	value = strings.SplitN(value, "-", 2)[0]
+	versionParts := strings.FieldsFunc(value, func(character rune) bool { return character == '-' || character == '+' })
+	if len(versionParts) == 0 {
+		return false
+	}
+	value = versionParts[0]
 	parts := strings.Split(value, ".")
 	if len(parts) < 2 {
 		return false
