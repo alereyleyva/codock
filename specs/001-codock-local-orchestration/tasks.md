@@ -290,7 +290,7 @@ description: "Implementation tasks for Codock local orchestration"
 
 **Purpose**: Validate release performance, portability, security, documentation, and complete acceptance coverage after all selected stories pass.
 
-- [ ] T149 [P] Add 10-environment and 100-endpoint performance fixtures and benchmarks for ps, endpoint, and doctor in test/performance/commands_test.go
+- [X] T149 [P] Add 10-environment and 100-endpoint performance fixtures and benchmarks for ps, endpoint, and doctor in test/performance/commands_test.go
 - [ ] T150 Optimize measured state queries, daemon serialization, and diagnostic scheduling to meet SC-007 in internal/state/queries.go, internal/daemon/query.go, and internal/diagnostics/runner.go
 - [X] T151 [P] Add full-suite fuzz, race, and vulnerability CI jobs with retained failure artifacts in .github/workflows/ci.yml
 - [X] T152 [P] Add the exact supported OS, architecture, Docker, Compose, and package validation matrix in docs/release-support.md
