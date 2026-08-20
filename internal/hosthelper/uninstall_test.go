@@ -4,12 +4,75 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
+
+func TestServerStopsAuthorizationAndTerminatesAfterUninstallResponse(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "ch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	socketPath := filepath.Join(root, "helper.sock")
+	hostsPath := filepath.Join(root, "hosts")
+	receiptPath := filepath.Join(root, "receipts.json")
+	enrollmentPath := filepath.Join(root, EnrollmentReceiptFilename)
+	installationID := "installation-1"
+	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeUninstallReceipt(t, receiptPath, receiptState{InstallationID: installationID, AuthorizedUID: os.Getuid(), LoopbackCIDR: "127.80.0.0/16"})
+	writeEnrollmentForUninstall(t, enrollmentPath, installationID)
+	server, err := NewServer(ServerOptions{
+		SocketPath: socketPath, HostsPath: hostsPath, ReceiptPath: receiptPath,
+		InstallationID: installationID, AuthorizedUID: os.Getuid(), LoopbackCIDR: netip.MustParsePrefix("127.80.0.0/16"),
+		HelperVersion: "test", InstallMode: InstallModeSourceDevelopment,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve() }()
+	client, err := Dial(context.Background(), ClientOptions{
+		SocketPath: socketPath, InstallationID: installationID, EnrolledUID: os.Getuid(),
+		OwnerUID: func(path string, _ os.FileInfo) (int, error) {
+			if path == socketPath {
+				return os.Getuid(), nil
+			}
+			return 0, nil
+		},
+		PeerUID: func(net.Conn) (int, error) { return 0, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	result, err := client.Uninstall(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("uninstall response: %v", err)
+	}
+	if !result.ReceiptRemoved {
+		t.Fatalf("uninstall result = %#v", result)
+	}
+	if _, err := client.InspectInstallation(context.Background()); err == nil {
+		t.Fatal("host helper authorized a request after successful uninstall")
+	}
+	select {
+	case err := <-served:
+		if !errors.Is(err, http.ErrServerClosed) {
+			t.Fatalf("Serve() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("host helper did not terminate after uninstall response")
+	}
+}
 
 func TestUninstallRemovesOnlyReceiptVerifiedArtifactsAndReceiptLast(t *testing.T) {
 	root := t.TempDir()
@@ -46,7 +109,15 @@ func TestUninstallRemovesOnlyReceiptVerifiedArtifactsAndReceiptLast(t *testing.T
 			calls = append(calls, "aliases:"+aliases[0])
 			return nil
 		},
-		BeforeReceiptRemoval: func() { calls = append(calls, "receipt") },
+		BeforeReceiptRemoval: func() {
+			if _, err := os.Lstat(enrollmentPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("enrollment receipt remained before final receipt removal: %v", err)
+			}
+			if _, err := os.Lstat(receiptPath); err != nil {
+				t.Fatalf("runtime receipt was not removed last: %v", err)
+			}
+			calls = append(calls, "receipt")
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

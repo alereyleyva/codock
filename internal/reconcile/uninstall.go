@@ -30,10 +30,6 @@ type UninstallResult struct {
 	PreservedProjectData []string         `json:"preserved_project_data"`
 }
 
-type UserServiceUninstaller interface {
-	Remove(context.Context) error
-}
-
 type GeneratedArtifactSource interface {
 	GeneratedArtifacts(context.Context) ([]domain.GeneratedArtifact, error)
 }
@@ -43,8 +39,8 @@ type HelperUninstallResult struct {
 	ResidualActions []ResidualAction
 }
 
-type HelperUninstaller interface {
-	Uninstall(context.Context) (HelperUninstallResult, error)
+type HostUninstallAdapter interface {
+	QuiesceAndUninstall(context.Context) (HelperUninstallResult, error)
 }
 
 type ProjectDataSource interface {
@@ -52,35 +48,29 @@ type ProjectDataSource interface {
 }
 
 type UninstallOptions struct {
-	Service       UserServiceUninstaller
-	RuntimeRoot   string
+	Runtime       HostUninstallAdapter
 	GeneratedRoot string
 	Artifacts     GeneratedArtifactSource
-	Helper        HelperUninstaller
 	ProjectData   ProjectDataSource
 }
 
 type UninstallReconciler struct {
-	service       UserServiceUninstaller
-	runtimeRoot   string
+	runtime       HostUninstallAdapter
 	generatedRoot string
 	artifacts     GeneratedArtifactSource
-	helper        HelperUninstaller
 	projectData   ProjectDataSource
 }
 
 func NewUninstallReconciler(options UninstallOptions) (*UninstallReconciler, error) {
-	if options.Service == nil || options.Artifacts == nil || options.Helper == nil || options.ProjectData == nil {
-		return nil, errors.New("uninstall service, artifact source, helper, and project-data source are required")
+	if options.Runtime == nil || options.Artifacts == nil || options.ProjectData == nil {
+		return nil, errors.New("uninstall runtime, artifact source, and project-data source are required")
 	}
-	for name, path := range map[string]string{"runtime root": options.RuntimeRoot, "generated root": options.GeneratedRoot} {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return nil, fmt.Errorf("uninstall %s must be clean and absolute", name)
-		}
+	if !filepath.IsAbs(options.GeneratedRoot) || filepath.Clean(options.GeneratedRoot) != options.GeneratedRoot {
+		return nil, errors.New("uninstall generated root must be clean and absolute")
 	}
 	return &UninstallReconciler{
-		service: options.Service, runtimeRoot: options.RuntimeRoot, generatedRoot: options.GeneratedRoot,
-		artifacts: options.Artifacts, helper: options.Helper, projectData: options.ProjectData,
+		runtime: options.Runtime, generatedRoot: options.GeneratedRoot,
+		artifacts: options.Artifacts, projectData: options.ProjectData,
 	}, nil
 }
 
@@ -89,14 +79,12 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 	if reconciler == nil || ctx == nil {
 		return result, errors.New("uninstall reconciler and context are required")
 	}
-	if err := reconciler.service.Remove(ctx); err != nil {
-		return result, fmt.Errorf("remove Codock user service: %w", err)
+	helperResult, err := reconciler.runtime.QuiesceAndUninstall(ctx)
+	if err != nil {
+		return result, err
 	}
-	result.Removed = append(result.Removed, "user service")
-	if err := removePrivateRoot(reconciler.runtimeRoot); err != nil {
-		return result, fmt.Errorf("remove private runtime: %w", err)
-	}
-	result.Removed = append(result.Removed, "private runtime")
+	result.Removed = append(result.Removed, helperResult.Removed...)
+	result.ResidualActions = append(result.ResidualActions, helperResult.ResidualActions...)
 
 	artifacts, err := reconciler.artifacts.GeneratedArtifacts(ctx)
 	if err != nil {
@@ -125,12 +113,6 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 		return result, err
 	}
 
-	helperResult, err := reconciler.helper.Uninstall(ctx)
-	if err != nil {
-		return result, err
-	}
-	result.Removed = append(result.Removed, helperResult.Removed...)
-	result.ResidualActions = append(result.ResidualActions, helperResult.ResidualActions...)
 	preserved, err := reconciler.projectData.PreservedProjectData(ctx)
 	if err != nil {
 		return result, fmt.Errorf("report preserved project data: %w", err)
@@ -140,20 +122,6 @@ func (reconciler *UninstallReconciler) Uninstall(ctx context.Context, _ ...domai
 		result.Status = UninstallStatusResidual
 	}
 	return result, nil
-}
-
-func removePrivateRoot(path string) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("private runtime root is not an owned directory")
-	}
-	return os.RemoveAll(path)
 }
 
 func removeEmptyGeneratedRoot(path string) error {

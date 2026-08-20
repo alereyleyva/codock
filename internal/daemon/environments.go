@@ -29,6 +29,10 @@ type UninstallOperations interface {
 	SubmitUninstall(context.Context, UninstallRequest) (OperationAcceptedResponse, error)
 }
 
+type UninstallFinalizationOperations interface {
+	PrepareUninstallFinalization(context.Context) (func(), error)
+}
+
 var environmentNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func NewEnvironmentHandler(operations EnvironmentOperations, doctors ...DoctorRunner) http.Handler {
@@ -117,6 +121,20 @@ func registerUninstallRoutes(router *http.ServeMux, operations EnvironmentOperat
 			return
 		}
 		writeJSON(response, http.StatusAccepted, accepted)
+	})
+	router.HandleFunc("POST /v1/uninstall/finalize", func(response http.ResponseWriter, request *http.Request) {
+		finalizer, ok := operations.(UninstallFinalizationOperations)
+		if !ok {
+			writeProblem(response, http.StatusServiceUnavailable, unavailableUninstallProblem())
+			return
+		}
+		afterResponse, err := finalizer.PrepareUninstallFinalization(request.Context())
+		if err != nil {
+			writeOperationError(response, err)
+			return
+		}
+		response.WriteHeader(http.StatusNoContent)
+		runAfterResponse(request.Context(), afterResponse)
 	})
 }
 

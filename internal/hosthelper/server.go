@@ -32,15 +32,18 @@ type ServerOptions struct {
 }
 
 type Server struct {
-	listener   net.Listener
-	httpServer *http.Server
-	socketPath string
-	mu         sync.Mutex
-	hosts      hostsManager
-	loopback   loopbackManager
-	listeners  listenerManager
-	errorLog   *log.Logger
-	uninstall  UninstallOptions
+	listener      net.Listener
+	httpServer    *http.Server
+	socketPath    string
+	mu            sync.Mutex
+	hosts         hostsManager
+	loopback      loopbackManager
+	listeners     listenerManager
+	errorLog      *log.Logger
+	uninstall     UninstallOptions
+	terminating   bool
+	terminated    chan struct{}
+	terminateOnce sync.Once
 }
 
 type peerIdentity struct {
@@ -70,7 +73,7 @@ func NewServer(options ServerOptions) (*Server, error) {
 		_ = listener.Close()
 		return nil, err
 	}
-	server := &Server{listener: listener, socketPath: options.SocketPath}
+	server := &Server{listener: listener, socketPath: options.SocketPath, terminated: make(chan struct{})}
 	server.hosts = hostsManager{path: options.HostsPath, installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
 	server.loopback = loopbackManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store, adapter: newLoopbackAdapter(runner)}
 	server.listeners = listenerManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
@@ -133,6 +136,11 @@ func (server *Server) inspectInstallation(base InstallationInspection) http.Hand
 			return
 		}
 		server.mu.Lock()
+		if server.terminating {
+			server.mu.Unlock()
+			writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+			return
+		}
 		inspection := base
 		if server.hosts.store.state.Hosts != nil {
 			inspection.CurrentGenerations.Hosts = server.hosts.store.state.Hosts.Generation
@@ -156,19 +164,50 @@ func (server *Server) uninstallInstallation(response http.ResponseWriter, reques
 		return
 	}
 	server.mu.Lock()
+	if server.terminating {
+		server.mu.Unlock()
+		writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+		return
+	}
 	options := server.uninstall
 	options.Generation = typedRequest.Generation
 	result, err := Uninstall(request.Context(), options)
+	if err == nil && result.ReceiptRemoved {
+		server.terminating = true
+		_ = server.listener.Close()
+	}
 	server.mu.Unlock()
 	if err != nil {
 		writeServerError(response, err)
 		return
 	}
 	writeJSON(response, http.StatusOK, result)
+	if result.ReceiptRemoved {
+		_ = http.NewResponseController(response).Flush()
+		go server.finishTermination()
+	}
 }
 
 func (server *Server) Serve() error {
-	return server.httpServer.Serve(server.listener)
+	err := server.httpServer.Serve(server.listener)
+	server.mu.Lock()
+	terminating := server.terminating
+	server.mu.Unlock()
+	if terminating {
+		<-server.terminated
+		return http.ErrServerClosed
+	}
+	return err
+}
+
+func (server *Server) finishTermination() {
+	server.terminateOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = server.httpServer.Shutdown(ctx)
+		cancel()
+		_ = os.Remove(server.socketPath)
+		close(server.terminated)
+	})
 }
 
 func (server *Server) Close() error {
@@ -195,6 +234,13 @@ func (server *Server) Shutdown(ctx context.Context) error {
 
 func (server *Server) middleware(next http.Handler, authorizedUID int) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		server.mu.Lock()
+		terminating := server.terminating
+		server.mu.Unlock()
+		if terminating {
+			writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+			return
+		}
 		identity, ok := request.Context().Value(peerIdentityContextKey{}).(peerIdentity)
 		if !ok || identity.err != nil || identity.uid != authorizedUID {
 			writeProblem(response, http.StatusUnauthorized, domain.NewProblem(domain.ErrorCodeUnauthorized, "The local host-helper peer is not authorized.", "host_helper_socket", "Run Codock as the user enrolled with the host helper.", nil))
@@ -222,6 +268,11 @@ func (server *Server) reconcileHosts(response http.ResponseWriter, request *http
 		return
 	}
 	server.mu.Lock()
+	if server.terminating {
+		server.mu.Unlock()
+		writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+		return
+	}
 	result, err := func() (ReconcileResponse, error) {
 		defer server.mu.Unlock()
 		return server.hosts.reconcile(typedRequest)
@@ -241,6 +292,11 @@ func (server *Server) reconcileLoopback(response http.ResponseWriter, request *h
 		return
 	}
 	server.mu.Lock()
+	if server.terminating {
+		server.mu.Unlock()
+		writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+		return
+	}
 	result, err := func() (ReconcileResponse, error) {
 		defer server.mu.Unlock()
 		return server.loopback.reconcile(request.Context(), typedRequest)
@@ -260,6 +316,11 @@ func (server *Server) acquireListener(response http.ResponseWriter, request *htt
 		return
 	}
 	server.mu.Lock()
+	if server.terminating {
+		server.mu.Unlock()
+		writeProblem(response, http.StatusUnauthorized, uninstalledProblem())
+		return
+	}
 	listener, metadata, err := func() (net.Listener, ListenerResponse, error) {
 		defer server.mu.Unlock()
 		return server.listeners.acquire(request.Context(), typedRequest)
@@ -280,6 +341,10 @@ func (server *Server) logInternalError(err error) {
 	if !errors.As(err, &problem) {
 		server.errorLog.Printf("host-helper request failed: %v", err)
 	}
+}
+
+func uninstalledProblem() *domain.Problem {
+	return domain.NewProblem(domain.ErrorCodeUnauthorized, "The host-helper enrollment was removed.", "host_helper_socket", "Complete Codock user-runtime cleanup before enrolling again.", nil)
 }
 
 func transferListener(response http.ResponseWriter, listener net.Listener, metadata ListenerResponse) error {

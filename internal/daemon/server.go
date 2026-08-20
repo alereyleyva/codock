@@ -51,6 +51,12 @@ type peerIdentity struct {
 
 type peerIdentityContextKey struct{}
 
+type responseCallbacksContextKey struct{}
+
+type responseCallbacks struct {
+	callbacks []func()
+}
+
 func NewServer(options ServerOptions) (*Server, error) {
 	if err := validateServerOptions(options); err != nil {
 		return nil, err
@@ -181,6 +187,8 @@ func (server *Server) handshakeHandler(options ServerOptions) http.HandlerFunc {
 func serverMiddleware(next http.Handler, authorizedUID int) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		buffered := &bufferedResponse{header: make(http.Header), status: http.StatusOK}
+		callbacks := &responseCallbacks{}
+		request = request.WithContext(context.WithValue(request.Context(), responseCallbacksContextKey{}, callbacks))
 		defer func() {
 			if recover() != nil {
 				writeProblem(response, http.StatusInternalServerError, domain.NewProblem(
@@ -193,6 +201,9 @@ func serverMiddleware(next http.Handler, authorizedUID int) http.Handler {
 				return
 			}
 			buffered.flush(response)
+			for _, callback := range callbacks.callbacks {
+				callback()
+			}
 		}()
 
 		identity, ok := request.Context().Value(peerIdentityContextKey{}).(peerIdentity)
@@ -213,6 +224,17 @@ func serverMiddleware(next http.Handler, authorizedUID int) http.Handler {
 		request.Body = http.MaxBytesReader(buffered, request.Body, MaxRequestBodyBytes)
 		next.ServeHTTP(buffered, request)
 	})
+}
+
+func runAfterResponse(ctx context.Context, callback func()) {
+	if callback == nil {
+		return
+	}
+	if callbacks, ok := ctx.Value(responseCallbacksContextKey{}).(*responseCallbacks); ok {
+		callbacks.callbacks = append(callbacks.callbacks, callback)
+		return
+	}
+	go callback()
 }
 
 type bufferedResponse struct {

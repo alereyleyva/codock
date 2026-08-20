@@ -254,5 +254,5 @@ func removeEnrollmentReceipt(path, installationID string, authorizedUID int, loo
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	return syncDirectory(filepath.Dir(path))
 }

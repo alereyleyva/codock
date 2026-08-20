@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"sort"
@@ -28,6 +29,7 @@ type HostHelperClient interface {
 	HostResolverHelper
 	ListenerAcquirer
 	InspectInstallation(context.Context) (hosthelper.InstallationInspection, error)
+	Uninstall(context.Context, int64) (hosthelper.UninstallResult, error)
 	Close()
 }
 
@@ -67,11 +69,13 @@ type HostRuntimeControllerOptions struct {
 }
 
 type HostRuntimeController struct {
-	options HostRuntimeControllerOptions
-	mu      sync.RWMutex
-	active  *activeHostRuntime
-	closed  bool
-	problem error
+	options             HostRuntimeControllerOptions
+	mu                  sync.RWMutex
+	active              *activeHostRuntime
+	uninstall           *activeHostRuntime
+	uninstallGeneration int64
+	closed              bool
+	problem             error
 }
 
 type activeHostRuntime struct {
@@ -345,8 +349,14 @@ func (controller *HostRuntimeController) Close() error {
 	controller.closed = true
 	active := controller.active
 	controller.active = nil
+	uninstall := controller.uninstall
+	controller.uninstall = nil
 	controller.problem = errors.New("host runtime controller is closed")
+	if active == nil && uninstall == nil {
+		return nil
+	}
 	if active == nil {
+		uninstall.helper.Close()
 		return nil
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -355,6 +365,120 @@ func (controller *HostRuntimeController) Close() error {
 	tcpErr := active.tcp.Close()
 	active.helper.Close()
 	return errors.Join(gatewayErr, tcpErr)
+}
+
+type hostRuntimeUninstallAdapter struct {
+	controller *HostRuntimeController
+}
+
+func (controller *HostRuntimeController) UninstallAdapter() HostUninstallAdapter {
+	return hostRuntimeUninstallAdapter{controller: controller}
+}
+
+func (adapter hostRuntimeUninstallAdapter) QuiesceAndUninstall(ctx context.Context) (HelperUninstallResult, error) {
+	if adapter.controller == nil || ctx == nil {
+		return HelperUninstallResult{}, errors.New("host runtime uninstall adapter and context are required")
+	}
+	controller := adapter.controller
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if controller.closed {
+		return HelperUninstallResult{}, errors.New("host runtime controller is closed")
+	}
+	active := controller.uninstall
+	if active == nil {
+		active = controller.active
+		if active == nil {
+			persisted, err := controller.options.State.ManagedHostState(ctx, domain.ID(controller.options.InstallationID))
+			if err != nil {
+				return HelperUninstallResult{}, err
+			}
+			_, helperPaths, err := hosthelper.LoadRuntimeProfile(hosthelper.RuntimeProfileOptions{
+				GOOS: controller.options.GOOS, InstallMode: controller.options.InstallMode, FilesystemRoot: controller.options.FilesystemRoot,
+			})
+			if err != nil {
+				return HelperUninstallResult{}, err
+			}
+			helper, err := controller.options.DialHelper(ctx, hosthelper.ClientOptions{
+				SocketPath: helperPaths.SocketPath, InstallationID: controller.options.InstallationID, EnrolledUID: controller.options.AuthorizedUID,
+			})
+			if err != nil {
+				if uninstallWasReceiptVerified(persisted, helperPaths) {
+					return HelperUninstallResult{Removed: []string{"host-helper receipt"}}, nil
+				}
+				return HelperUninstallResult{}, fmt.Errorf("connect to enrolled host helper for uninstall: %w", err)
+			}
+			active = &activeHostRuntime{helper: helper}
+			controller.uninstall = active
+			controller.problem = errors.New("host runtime is quiesced for uninstall")
+		} else {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			gatewayErr := active.gateway.Shutdown(shutdownCtx)
+			cancel()
+			tcpErr := active.tcp.Close()
+			if err := errors.Join(gatewayErr, tcpErr); err != nil {
+				return HelperUninstallResult{}, fmt.Errorf("quiesce host runtime: %w", err)
+			}
+			controller.active = nil
+			controller.uninstall = active
+			controller.problem = errors.New("host runtime is quiesced for uninstall")
+		}
+	}
+
+	generation := controller.uninstallGeneration
+	if generation == 0 {
+		persisted, err := controller.options.State.ManagedHostState(ctx, domain.ID(controller.options.InstallationID))
+		if err != nil {
+			return HelperUninstallResult{}, err
+		}
+		inspection, err := active.helper.InspectInstallation(ctx)
+		if err != nil {
+			return HelperUninstallResult{}, err
+		}
+		receiptGeneration := max(managedReceiptGeneration(persisted.Hosts), managedReceiptGeneration(persisted.Loopback), inspection.CurrentGenerations.Hosts, inspection.CurrentGenerations.Loopback)
+		generation = persisted.Generation
+		if generation <= receiptGeneration {
+			generation = receiptGeneration + 1
+			persisted.Generation = generation
+			if err := controller.options.State.SaveManagedHostState(ctx, domain.ID(controller.options.InstallationID), persisted); err != nil {
+				return HelperUninstallResult{}, err
+			}
+		}
+		controller.uninstallGeneration = generation
+	}
+	result, err := active.helper.Uninstall(ctx, generation)
+	if err != nil {
+		return HelperUninstallResult{}, err
+	}
+	active.helper.Close()
+	controller.uninstall = nil
+	mapped := HelperUninstallResult{Removed: append([]string(nil), result.Removed...)}
+	for _, conflict := range result.Conflicts {
+		mapped.ResidualActions = append(mapped.ResidualActions, ResidualAction{
+			Resource: conflict.Resource, Message: conflict.Message, Remediation: conflict.Remediation,
+		})
+	}
+	return mapped, nil
+}
+
+func managedReceiptGeneration(receipt *state.ManagedHostReceipt) int64 {
+	if receipt == nil {
+		return 0
+	}
+	return receipt.Generation
+}
+
+func uninstallWasReceiptVerified(persisted state.ManagedHostState, paths hosthelper.RuntimePaths) bool {
+	receiptGeneration := max(managedReceiptGeneration(persisted.Hosts), managedReceiptGeneration(persisted.Loopback))
+	if persisted.Generation <= receiptGeneration {
+		return false
+	}
+	for _, path := range []string{paths.EnrollmentReceiptPath, paths.ReceiptPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 func (controller *HostRuntimeController) unavailableProblem() error {

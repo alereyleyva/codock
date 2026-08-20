@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,6 +57,8 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	if err != nil {
 		return err
 	}
+	shutdownRequested := make(chan struct{})
+	var shutdownOnce sync.Once
 	if err := daemon.PrepareRuntime(paths); err != nil {
 		return fmt.Errorf("prepare daemon runtime: %w", err)
 	}
@@ -148,8 +151,22 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 			return fmt.Errorf("initialize production setup: %w", err)
 		}
 	}
+	uninstallRunner := options.UninstallRunner
+	if uninstallRunner == nil {
+		if provider, ok := hostRuntime.(interface {
+			UninstallAdapter() reconcile.HostUninstallAdapter
+		}); ok {
+			uninstallRunner, err = reconcile.NewUninstallReconciler(reconcile.UninstallOptions{
+				Runtime: provider.UninstallAdapter(), GeneratedRoot: paths.GeneratedDir, Artifacts: store, ProjectData: store,
+			})
+			if err != nil {
+				return fmt.Errorf("initialize production uninstall: %w", err)
+			}
+		}
+	}
 	maintenance, err := daemon.NewMaintenanceService(daemon.MaintenanceServiceOptions{
-		Context: ctx, Store: store, Setup: setupRunner, Uninstall: options.UninstallRunner, Drain: operations.DrainEnvironmentQueues,
+		Context: ctx, Store: store, Setup: setupRunner, Uninstall: uninstallRunner, Drain: operations.DrainEnvironmentQueues,
+		Finalize: func() { shutdownOnce.Do(func() { close(shutdownRequested) }) },
 	})
 	if err != nil {
 		return fmt.Errorf("initialize setup operations: %w", err)
@@ -190,20 +207,25 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		}
 		return fmt.Errorf("serve daemon protocol: %w", err)
 	case <-ctx.Done():
-		shutdownTimeout := options.ShutdownTimeout
-		if shutdownTimeout <= 0 {
-			shutdownTimeout = 5 * time.Second
-		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		shutdownErr := server.Shutdown(shutdownCtx)
-		serveErr := <-serveResult
-		if errors.Is(serveErr, http.ErrServerClosed) {
-			serveErr = nil
-		}
-		logger.Info("daemon stopped")
-		return errors.Join(shutdownErr, serveErr)
+		return shutdownDaemonServer(server, serveResult, options.ShutdownTimeout, logger)
+	case <-shutdownRequested:
+		return shutdownDaemonServer(server, serveResult, options.ShutdownTimeout, logger)
 	}
+}
+
+func shutdownDaemonServer(server *daemon.Server, serveResult <-chan error, timeout time.Duration, logger *slog.Logger) error {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	shutdownErr := server.Shutdown(shutdownCtx)
+	serveErr := <-serveResult
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	logger.Info("daemon stopped")
+	return errors.Join(shutdownErr, serveErr)
 }
 
 func daemonDoctorRunner(paths platform.Paths, hostRuntime reconcile.HostRuntime, operations *daemon.OperationService) *diagnostics.Runner {

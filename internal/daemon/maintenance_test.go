@@ -208,6 +208,36 @@ func TestMaintenanceServiceResumesInterruptedUninstallAfterRestart(t *testing.T)
 	}
 }
 
+func TestMaintenanceServiceFinalizesOnlyPersistedRemovedUninstall(t *testing.T) {
+	store := openDaemonMaintenanceStore(t)
+	finalized := false
+	service, err := NewMaintenanceService(MaintenanceServiceOptions{
+		Context: context.Background(), Store: store, Setup: &setupRunnerStub{},
+		Uninstall: &uninstallRunnerStub{result: reconcile.UninstallResult{Status: reconcile.UninstallStatusRemoved}},
+		Drain:     func(context.Context) error { return nil }, NewID: sequentialMaintenanceID(), Finalize: func() { finalized = true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	accepted, err := service.SubmitUninstall(context.Background(), UninstallRequest{RequestID: "uninstall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForMaintenanceOperation(t, service, accepted.OperationID)
+	callback, err := service.PrepareUninstallFinalization(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finalized {
+		t.Fatal("finalizer ran before the response callback")
+	}
+	callback()
+	if !finalized {
+		t.Fatal("finalizer callback did not run")
+	}
+}
+
 func openDaemonMaintenanceStore(t *testing.T) *state.Store {
 	t.Helper()
 	store, err := state.Open(context.Background(), filepath.Join(t.TempDir(), "codock.db"))

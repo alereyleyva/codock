@@ -29,6 +29,7 @@ type MaintenanceServiceOptions struct {
 	Drain     func(context.Context) error
 	NewID     func() domain.ID
 	Now       func() time.Time
+	Finalize  func()
 }
 
 type MaintenanceService struct {
@@ -39,6 +40,7 @@ type MaintenanceService struct {
 	uninstall        UninstallRunner
 	newID            func() domain.ID
 	now              func() time.Time
+	finalize         func()
 	reconciler       *reconcile.MaintenanceReconciler
 	wake             chan struct{}
 	done             chan struct{}
@@ -64,7 +66,7 @@ func NewMaintenanceService(options MaintenanceServiceOptions) (*MaintenanceServi
 	ctx, cancel := context.WithCancel(options.Context)
 	service := &MaintenanceService{
 		ctx: ctx, cancel: cancel, store: options.Store, setup: options.Setup, uninstall: options.Uninstall,
-		newID: options.NewID, now: options.Now, wake: make(chan struct{}, 1), done: make(chan struct{}), setupResults: make(map[domain.ID]reconcile.SetupResult), uninstallResults: make(map[domain.ID]reconcile.UninstallResult),
+		newID: options.NewID, now: options.Now, finalize: options.Finalize, wake: make(chan struct{}, 1), done: make(chan struct{}), setupResults: make(map[domain.ID]reconcile.SetupResult), uninstallResults: make(map[domain.ID]reconcile.UninstallResult),
 	}
 	maintenance, err := reconcile.NewMaintenanceReconciler(reconcile.MaintenanceOptions{
 		Queue: options.Store, Drain: options.Drain, Now: options.Now,
@@ -145,6 +147,34 @@ func (service *MaintenanceService) SubmitUninstall(ctx context.Context, request 
 	}
 	service.notify()
 	return OperationAcceptedResponse{OperationID: string(accepted.Operation.ID), Status: accepted.Operation.Status}, nil
+}
+
+func (service *MaintenanceService) PrepareUninstallFinalization(ctx context.Context) (func(), error) {
+	if service == nil || service.store == nil || service.finalize == nil {
+		return nil, errors.New("uninstall finalization is unavailable")
+	}
+	maintenance, err := service.store.MaintenanceState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if maintenance.UninstallOperationID == "" {
+		return nil, errors.New("uninstall has not been accepted")
+	}
+	operation, err := service.store.Operation(ctx, maintenance.UninstallOperationID)
+	if err != nil {
+		return nil, err
+	}
+	var result reconcile.UninstallResult
+	if operation.Status != domain.OperationStatusSucceeded {
+		return nil, errors.New("uninstall has not completed successfully")
+	}
+	if err := service.store.MaintenanceResult(ctx, operation.ID, &result); err != nil {
+		return nil, err
+	}
+	if result.Status != reconcile.UninstallStatusRemoved {
+		return nil, errors.New("uninstall has unresolved residual actions")
+	}
+	return service.finalize, nil
 }
 
 func (service *MaintenanceService) SubmitSetup(ctx context.Context, request SetupRequest) (OperationAcceptedResponse, error) {

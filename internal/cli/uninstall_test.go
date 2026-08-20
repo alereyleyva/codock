@@ -9,6 +9,7 @@ import (
 
 	"github.com/alereyleyva/codock/internal/daemon"
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/reconcile"
 )
 
@@ -28,10 +29,63 @@ func TestRunUninstallJSONIsOneDocumentAndUsesResidualExit(t *testing.T) {
 	result := daemon.UninstallResponse{Status: reconcile.UninstallStatusRemoved, Removed: []string{"runtime"}, PreservedProjectData: []string{"project data"}, ResidualActions: []reconcile.ResidualAction{}}
 	client := &uninstallClientStub{operations: []daemon.OperationResponse{{ID: "uninstall", Action: domain.OperationActionUninstall, Status: domain.OperationStatusSucceeded, Phase: "complete", Result: &daemon.OperationResult{Uninstall: &result}}}}
 	var stdout, stderr bytes.Buffer
-	exit := runUninstall(context.Background(), []string{"--json"}, &stdout, &stderr, uninstallDependencies{client: client, requestID: func() string { return "request" }})
+	finalizedAfterOutput := false
+	exit := runUninstall(context.Background(), []string{"--json"}, &stdout, &stderr, uninstallDependencies{client: client, requestID: func() string { return "request" }, finalize: func(context.Context) error {
+		finalizedAfterOutput = stdout.Len() != 0
+		return nil
+	}})
 	var decoded daemon.UninstallResponse
 	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil || exit != 0 || strings.Count(stdout.String(), "\n") != 1 || decoded.Status != reconcile.UninstallStatusRemoved {
 		t.Fatalf("exit=%d result=%#v error=%v stdout=%q stderr=%q", exit, decoded, err, stdout.String(), stderr.String())
+	}
+	if !finalizedAfterOutput {
+		t.Fatal("post-result finalizer did not run after rendering")
+	}
+}
+
+func TestRunUninstallPreservesResidualStateWithoutFinalizing(t *testing.T) {
+	result := daemon.UninstallResponse{Status: reconcile.UninstallStatusResidual, ResidualActions: []reconcile.ResidualAction{{Resource: "/etc/hosts"}}}
+	client := &uninstallClientStub{operations: []daemon.OperationResponse{{Status: domain.OperationStatusSucceeded, Result: &daemon.OperationResult{Uninstall: &result}}}}
+	finalized := false
+	exit := runUninstall(context.Background(), nil, &bytes.Buffer{}, &bytes.Buffer{}, uninstallDependencies{
+		client: client, requestID: func() string { return "request" }, finalize: func(context.Context) error { finalized = true; return nil },
+	})
+	if exit != 1 || finalized {
+		t.Fatalf("exit = %d, finalized = %t", exit, finalized)
+	}
+}
+
+func TestUninstallExecutablePathUsesCurrentExecutableForSourceDevelopment(t *testing.T) {
+	called := false
+	path, err := uninstallExecutablePath(hosthelper.InstallModeSourceDevelopment, "darwin", func() (string, error) {
+		called = true
+		return "/tmp/codock-dev", nil
+	})
+	if err != nil || path != "/tmp/codock-dev" || !called {
+		t.Fatalf("path = %q, called = %t, error = %v", path, called, err)
+	}
+	path, err = uninstallExecutablePath(hosthelper.InstallModeRelease, "linux", func() (string, error) {
+		t.Fatal("release profile used current executable")
+		return "", nil
+	})
+	if err != nil || path != "/usr/bin/codock" {
+		t.Fatalf("release path = %q, error = %v", path, err)
+	}
+}
+
+func TestPostResultUninstallFinalizerOrdersShutdownWaitServiceAndCleanup(t *testing.T) {
+	var calls []string
+	finalizer := postResultUninstallFinalizer{
+		removeService: func(context.Context) error { calls = append(calls, "service"); return nil },
+		shutdown:      func(context.Context) error { calls = append(calls, "shutdown"); return nil },
+		wait:          func(context.Context) error { calls = append(calls, "wait"); return nil },
+		cleanup:       func() error { calls = append(calls, "runtime"); return nil },
+	}
+	if err := finalizer.Finalize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, ",") != "shutdown,wait,service,runtime" {
+		t.Fatalf("finalizer calls = %v", calls)
 	}
 }
 

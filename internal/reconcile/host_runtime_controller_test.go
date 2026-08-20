@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"reflect"
@@ -116,9 +117,79 @@ func TestHostRuntimeControllerCloseStopsGatewayTCPAndHelperInOrder(t *testing.T)
 	}
 }
 
+func TestHostRuntimeControllerUninstallAdapterQuiescesBeforeDurableHelperUninstall(t *testing.T) {
+	var events []string
+	store := &controllerState{managed: state.ManagedHostState{Generation: 8}, saveEvents: &events}
+	helper := &controllerHelper{inspection: validControllerInspection(), closeEvents: &events, uninstall: func(generation int64) hosthelper.UninstallResult {
+		events = append(events, "uninstall")
+		if generation != 10 {
+			t.Fatalf("uninstall generation = %d, want 10", generation)
+		}
+		return hosthelper.UninstallResult{Status: hosthelper.UninstallStatusRemoved, Generation: generation, Removed: []string{"host-helper receipt"}, ReceiptRemoved: true}
+	}}
+	controller, err := NewHostRuntimeController(HostRuntimeControllerOptions{
+		InstallationID: "installation-1", AuthorizedUID: 501,
+		InstallMode: hosthelper.InstallModeSourceDevelopment, GOOS: "darwin",
+		FilesystemRoot: t.TempDir(), RuntimeDir: t.TempDir(), State: store,
+		DialHelper: func(context.Context, hosthelper.ClientOptions) (HostHelperClient, error) { return helper, nil },
+		StartGateway: func(httpgateway.Options, net.Listener) (GatewayRuntime, error) {
+			return &controllerGateway{closeEvents: &events}, nil
+		},
+		NewTCPManager: func() TCPRuntime { return &controllerTCP{closeEvents: &events} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Activate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	result, err := controller.UninstallAdapter().QuiesceAndUninstall(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Removed, []string{"host-helper receipt"}) {
+		t.Fatalf("result = %#v", result)
+	}
+	if got, want := events, []string{"gateway", "tcp", "save:10", "uninstall", "helper"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("uninstall order = %v, want %v", got, want)
+	}
+	if controller.IsActive() {
+		t.Fatal("controller remained active after uninstall")
+	}
+}
+
+func TestHostRuntimeControllerUninstallAdapterResumesAfterHelperReceiptsWereRemoved(t *testing.T) {
+	root := t.TempDir()
+	store := &controllerState{managed: state.ManagedHostState{
+		Generation: 10,
+		Hosts:      &state.ManagedHostReceipt{ReceiptID: "hosts", Generation: 9, ContentDigest: "sha256:hosts"},
+		Loopback:   &state.ManagedHostReceipt{ReceiptID: "loopback", Generation: 9, ContentDigest: "sha256:loopback"},
+	}}
+	controller, err := NewHostRuntimeController(HostRuntimeControllerOptions{
+		InstallationID: "installation-1", AuthorizedUID: 501,
+		InstallMode: hosthelper.InstallModeSourceDevelopment, GOOS: "linux",
+		FilesystemRoot: root, RuntimeDir: t.TempDir(), State: store,
+		DialHelper: func(context.Context, hosthelper.ClientOptions) (HostHelperClient, error) {
+			return nil, errors.New("helper socket is gone")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := controller.UninstallAdapter().QuiesceAndUninstall(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Removed, []string{"host-helper receipt"}) {
+		t.Fatalf("resumed result = %#v", result)
+	}
+}
+
 type controllerState struct {
-	managed   state.ManagedHostState
-	snapshots map[domain.ID][]domain.Endpoint
+	managed    state.ManagedHostState
+	snapshots  map[domain.ID][]domain.Endpoint
+	saveEvents *[]string
 }
 
 func (store *controllerState) ManagedHostState(context.Context, domain.ID) (state.ManagedHostState, error) {
@@ -127,6 +198,9 @@ func (store *controllerState) ManagedHostState(context.Context, domain.ID) (stat
 
 func (store *controllerState) SaveManagedHostState(_ context.Context, _ domain.ID, desired state.ManagedHostState) error {
 	store.managed = desired
+	if store.saveEvents != nil {
+		*store.saveEvents = append(*store.saveEvents, fmt.Sprintf("save:%d", desired.Generation))
+	}
 	return nil
 }
 
@@ -144,6 +218,7 @@ type controllerHelper struct {
 	listenerRequest  hosthelper.ListenerRequest
 	listener         net.Listener
 	closeEvents      *[]string
+	uninstall        func(int64) hosthelper.UninstallResult
 }
 
 func (helper *controllerHelper) InspectInstallation(context.Context) (hosthelper.InstallationInspection, error) {
@@ -172,6 +247,13 @@ func (helper *controllerHelper) Close() {
 	if helper.closeEvents != nil {
 		*helper.closeEvents = append(*helper.closeEvents, "helper")
 	}
+}
+
+func (helper *controllerHelper) Uninstall(_ context.Context, generation int64) (hosthelper.UninstallResult, error) {
+	if helper.uninstall == nil {
+		return hosthelper.UninstallResult{Status: hosthelper.UninstallStatusRemoved, Generation: generation, ReceiptRemoved: true}, nil
+	}
+	return helper.uninstall(generation), nil
 }
 
 type controllerGateway struct {

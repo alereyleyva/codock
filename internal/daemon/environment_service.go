@@ -299,6 +299,13 @@ func (service *OperationService) SubmitUninstall(ctx context.Context, request Un
 	return service.maintenance.SubmitUninstall(ctx, request)
 }
 
+func (service *OperationService) PrepareUninstallFinalization(ctx context.Context) (func(), error) {
+	if service == nil || service.maintenance == nil {
+		return nil, errors.New("uninstall finalization is unavailable")
+	}
+	return service.maintenance.PrepareUninstallFinalization(ctx)
+}
+
 func closedMutationIntakeProblem(err error) *domain.Problem {
 	return domain.WrapProblem(err, domain.ErrorCodeConflict, "Environment mutation intake is closed because uninstall was accepted.", "environment", "Complete uninstall before installing Codock again.", nil)
 }

@@ -48,6 +48,10 @@ func (client *Client) SubmitUninstall(ctx context.Context, request UninstallRequ
 	return accepted, nil
 }
 
+func (client *Client) FinalizeUninstall(ctx context.Context) error {
+	return client.Do(ctx, http.MethodPost, "/uninstall/finalize", nil, nil)
+}
+
 func (client *Client) Operation(ctx context.Context, operationID string) (OperationResponse, error) {
 	if strings.TrimSpace(operationID) == "" || strings.Contains(operationID, "/") {
 		return OperationResponse{}, errors.New("operation ID is invalid")

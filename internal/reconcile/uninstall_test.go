@@ -43,14 +43,16 @@ func TestUninstallPreservesProjectDataAndContinuesAfterGeneratedConflict(t *test
 	}
 	var calls []string
 	reconciler, err := NewUninstallReconciler(UninstallOptions{
-		Service:     uninstallServiceStub{remove: func(context.Context) error { calls = append(calls, "service"); return nil }},
-		RuntimeRoot: runtimeRoot, GeneratedRoot: generatedRoot,
-		Artifacts: uninstallArtifactSourceStub{artifacts: artifacts},
-		Helper: uninstallHelperStub{uninstall: func(context.Context) (HelperUninstallResult, error) {
-			calls = append(calls, "helper")
+		Runtime: uninstallRuntimeStub{uninstall: func(context.Context) (HelperUninstallResult, error) {
+			calls = append(calls, "runtime")
+			if _, err := os.Stat(runtimeRoot); err != nil {
+				t.Fatalf("runtime was removed in daemon: %v", err)
+			}
 			return HelperUninstallResult{Removed: []string{"hosts block"}}, nil
 		}},
-		ProjectData: uninstallProjectDataStub{preserved: []string{"project source", "project_data volume"}},
+		GeneratedRoot: generatedRoot,
+		Artifacts:     uninstallArtifactSourceStub{artifacts: artifacts},
+		ProjectData:   uninstallProjectDataStub{preserved: []string{"project source", "project_data volume"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +64,7 @@ func TestUninstallPreservesProjectDataAndContinuesAfterGeneratedConflict(t *test
 	if result.Status != UninstallStatusResidual || len(result.ResidualActions) != 1 || !reflect.DeepEqual(result.PreservedProjectData, []string{"project source", "project_data volume"}) {
 		t.Fatalf("result = %#v", result)
 	}
-	if !reflect.DeepEqual(calls, []string{"service", "helper"}) {
+	if !reflect.DeepEqual(calls, []string{"runtime"}) {
 		t.Fatalf("calls = %v", calls)
 	}
 	if _, err := os.Stat(ownedPath); !errors.Is(err, os.ErrNotExist) {
@@ -71,8 +73,8 @@ func TestUninstallPreservesProjectDataAndContinuesAfterGeneratedConflict(t *test
 	if contents, err := os.ReadFile(modifiedPath); err != nil || string(contents) != "modified" {
 		t.Fatalf("modified artifact = %q, %v", contents, err)
 	}
-	if _, err := os.Stat(runtimeRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("runtime root remains: %v", err)
+	if _, err := os.Stat(runtimeRoot); err != nil {
+		t.Fatalf("runtime root was removed before response: %v", err)
 	}
 }
 
@@ -86,18 +88,16 @@ func TestUninstallCanResumeAfterInterruption(t *testing.T) {
 	if err := os.MkdirAll(generatedRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	serviceCalls := 0
-	helperCalls := 0
+	runtimeCalls := 0
 	reconciler, err := NewUninstallReconciler(UninstallOptions{
-		Service:     uninstallServiceStub{remove: func(context.Context) error { serviceCalls++; return nil }},
-		RuntimeRoot: runtimeRoot, GeneratedRoot: generatedRoot, Artifacts: uninstallArtifactSourceStub{},
-		Helper: uninstallHelperStub{uninstall: func(ctx context.Context) (HelperUninstallResult, error) {
-			helperCalls++
-			if helperCalls == 1 {
+		Runtime: uninstallRuntimeStub{uninstall: func(ctx context.Context) (HelperUninstallResult, error) {
+			runtimeCalls++
+			if runtimeCalls == 1 {
 				return HelperUninstallResult{}, context.Canceled
 			}
 			return HelperUninstallResult{}, nil
 		}},
+		GeneratedRoot: generatedRoot, Artifacts: uninstallArtifactSourceStub{},
 		ProjectData: uninstallProjectDataStub{preserved: []string{"project data"}},
 	})
 	if err != nil {
@@ -107,27 +107,23 @@ func TestUninstallCanResumeAfterInterruption(t *testing.T) {
 		t.Fatalf("first uninstall error = %v", err)
 	}
 	result, err := reconciler.Uninstall(context.Background(), "operation")
-	if err != nil || result.Status != UninstallStatusRemoved || serviceCalls != 2 || helperCalls != 2 {
-		t.Fatalf("resumed result = %#v, error = %v, calls = %d/%d", result, err, serviceCalls, helperCalls)
+	if err != nil || result.Status != UninstallStatusRemoved || runtimeCalls != 2 {
+		t.Fatalf("resumed result = %#v, error = %v, calls = %d", result, err, runtimeCalls)
 	}
 }
 
-type uninstallServiceStub struct{ remove func(context.Context) error }
+type uninstallRuntimeStub struct {
+	uninstall func(context.Context) (HelperUninstallResult, error)
+}
 
-func (stub uninstallServiceStub) Remove(ctx context.Context) error { return stub.remove(ctx) }
+func (stub uninstallRuntimeStub) QuiesceAndUninstall(ctx context.Context) (HelperUninstallResult, error) {
+	return stub.uninstall(ctx)
+}
 
 type uninstallArtifactSourceStub struct{ artifacts []domain.GeneratedArtifact }
 
 func (stub uninstallArtifactSourceStub) GeneratedArtifacts(context.Context) ([]domain.GeneratedArtifact, error) {
 	return stub.artifacts, nil
-}
-
-type uninstallHelperStub struct {
-	uninstall func(context.Context) (HelperUninstallResult, error)
-}
-
-func (stub uninstallHelperStub) Uninstall(ctx context.Context) (HelperUninstallResult, error) {
-	return stub.uninstall(ctx)
 }
 
 type uninstallProjectDataStub struct{ preserved []string }

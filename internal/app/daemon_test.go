@@ -190,9 +190,69 @@ func TestRunDaemonClosesInjectedHostRuntime(t *testing.T) {
 	}
 }
 
+func TestRunDaemonWiresProductionUninstallByDefault(t *testing.T) {
+	paths := daemonTestPaths(tempDaemonRoot(t))
+	host := &uninstallingHostRuntime{UnavailableHostRuntime: reconcile.NewUnavailableHostRuntime(nil)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunDaemon(ctx, DaemonOptions{Paths: paths, HostRuntime: host})
+	}()
+	client := dialDaemon(t, paths.DaemonSocket, done)
+	accepted, err := client.SubmitUninstall(context.Background(), daemon.UninstallRequest{RequestID: "uninstall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		operation, err := client.Operation(context.Background(), accepted.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if operation.Status == domain.OperationStatusSucceeded {
+			if operation.Result == nil || operation.Result.Uninstall == nil || operation.Result.Uninstall.Status != reconcile.UninstallStatusRemoved || host.calls != 1 {
+				t.Fatalf("operation = %#v, runtime calls = %d", operation, host.calls)
+			}
+			if err := client.FinalizeUninstall(context.Background()); err != nil {
+				t.Fatalf("finalize uninstall response: %v", err)
+			}
+			client.Close()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("daemon did not stop after finalization response")
+			}
+			if _, err := os.Lstat(paths.DaemonSocket); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("daemon socket remains after finalization: %v", err)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("default uninstall did not finish")
+}
+
 type closingHostRuntime struct {
 	*reconcile.UnavailableHostRuntime
 	closeCalls int
+}
+
+type uninstallingHostRuntime struct {
+	*reconcile.UnavailableHostRuntime
+	calls int
+}
+
+func (host *uninstallingHostRuntime) UninstallAdapter() reconcile.HostUninstallAdapter {
+	return host
+}
+
+func (host *uninstallingHostRuntime) QuiesceAndUninstall(context.Context) (reconcile.HelperUninstallResult, error) {
+	host.calls++
+	return reconcile.HelperUninstallResult{Removed: []string{"host helper"}}, nil
 }
 
 func (host *closingHostRuntime) Close() error {

@@ -95,7 +95,11 @@ func RunWithClient(ctx context.Context, args []string, stdout, stderr io.Writer,
 		if !ok {
 			return runUninstall(ctx, args[1:], stdout, stderr, uninstallDependencies{})
 		}
-		return runUninstall(ctx, args[1:], stdout, stderr, uninstallDependencies{client: uninstall, requestID: newRequestID})
+		dependencies := uninstallDependencies{client: uninstall, requestID: newRequestID}
+		if finalization, ok := client.(uninstallFinalizationClient); ok {
+			dependencies.finalize = func(ctx context.Context) error { return finalizeProductionUninstall(ctx, finalization) }
+		}
+		return runUninstall(ctx, args[1:], stdout, stderr, dependencies)
 	case "up":
 		return runUp(ctx, args[1:], stdout, stderr, upDependencies{
 			discover:         manifest.Discover,

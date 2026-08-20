@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/alereyleyva/codock/internal/domain"
 )
@@ -164,6 +165,55 @@ func (store *Store) GeneratedArtifacts(ctx context.Context) ([]domain.GeneratedA
 		artifacts = []domain.GeneratedArtifact{}
 	}
 	return artifacts, nil
+}
+
+func (store *Store) PreservedProjectData(ctx context.Context) ([]string, error) {
+	rows, err := store.queryRows(ctx, `SELECT DISTINCT root_path FROM projects ORDER BY root_path`)
+	if err != nil {
+		return nil, err
+	}
+	preserved := make([]string, 0)
+	for rows.Next() {
+		var root string
+		if err := rows.Scan(&root); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		preserved = append(preserved, "project source "+root)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	rows, err = store.queryRows(ctx, `
+		SELECT p.slug, e.name, v.compose_key, v.docker_volume_id
+		FROM volume_claims v
+		JOIN environments e ON e.id = v.environment_id
+		JOIN projects p ON p.id = e.project_id
+		ORDER BY p.slug, e.name, v.compose_key, v.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var project, environment, composeKey string
+		var dockerVolumeID sql.NullString
+		if err := rows.Scan(&project, &environment, &composeKey, &dockerVolumeID); err != nil {
+			return nil, err
+		}
+		if dockerVolumeID.Valid && dockerVolumeID.String != "" {
+			preserved = append(preserved, "Docker volume "+dockerVolumeID.String)
+			continue
+		}
+		preserved = append(preserved, fmt.Sprintf("volume %s/%s/%s", project, environment, composeKey))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return preserved, nil
 }
 
 func (store *Store) CreateHostChangeReceipt(ctx context.Context, receipt domain.HostChangeReceipt) error {

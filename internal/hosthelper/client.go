@@ -140,6 +140,11 @@ func (client *Client) Uninstall(ctx context.Context, generation int64) (Uninstal
 	if err := client.doJSON(ctx, path, UninstallRequest{Generation: generation}, &response); err != nil {
 		return UninstallResult{}, err
 	}
+	if response.Generation != generation || (response.Status != UninstallStatusRemoved && response.Status != UninstallStatusResidual) ||
+		(response.ReceiptRemoved && (response.Status != UninstallStatusRemoved || len(response.Conflicts) != 0)) ||
+		(response.Status == UninstallStatusResidual && len(response.Conflicts) == 0) {
+		return UninstallResult{}, errors.New("host-helper uninstall response is invalid")
+	}
 	return response, nil
 }
 
