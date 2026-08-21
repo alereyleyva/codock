@@ -12,16 +12,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/volume"
-	dockerclient "github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/volume"
+	dockerclient "github.com/moby/moby/client"
 )
 
 const (
 	MinimumEngineMajor  = 28
-	PinnedClientVersion = "28.5.1"
+	PinnedClientVersion = "0.5.1"
 
 	LabelManaged        = "dev.codock.managed"
 	LabelInstallation   = "dev.codock.installation"
@@ -130,19 +129,19 @@ func NewClientForContext(ctx context.Context, dockerContext Context) (*Client, e
 		return nil, err
 	}
 
-	engine, err := dockerclient.NewClientWithOpts(
+	engine, err := dockerclient.New(
 		dockerclient.WithHost(dockerContext.Host),
-		dockerclient.WithAPIVersionNegotiation(),
 		dockerclient.WithUserAgent("codock/docker-client-"+PinnedClientVersion),
 	)
 	if err != nil {
 		return nil, operationError("initialize Docker client", err)
 	}
-	info, err := engine.Info(ctx)
+	infoResult, err := engine.Info(ctx, dockerclient.InfoOptions{})
 	if err != nil {
 		_ = engine.Close()
 		return nil, operationError("inspect Docker Engine", err)
 	}
+	info := infoResult.Info
 	if err := ValidateEngineVersion(info.ServerVersion); err != nil {
 		_ = engine.Close()
 		return nil, err
@@ -242,18 +241,18 @@ func (client *Client) InspectContainer(ctx context.Context, identifier string) (
 	if client == nil || client.engine == nil || ctx == nil {
 		return Container{}, operationError("inspect Docker container", errors.New("Docker client and context are required"))
 	}
-	inspection, err := client.engine.ContainerInspect(ctx, identifier)
+	result, err := client.engine.ContainerInspect(ctx, identifier, dockerclient.ContainerInspectOptions{})
 	if err != nil {
 		return Container{}, operationError("inspect Docker container", err)
 	}
-	return containerSnapshot(inspection), nil
+	return containerSnapshot(result.Container), nil
 }
 
 func (client *Client) ListManagedContainers(ctx context.Context, labels map[string]string) ([]Container, error) {
 	if client == nil || client.engine == nil || ctx == nil {
 		return nil, operationError("list Docker containers", errors.New("Docker client and context are required"))
 	}
-	filter := filters.NewArgs(filters.Arg("label", LabelManaged+"=true"))
+	filter := make(dockerclient.Filters).Add("label", LabelManaged+"=true")
 	keys := make([]string, 0, len(labels))
 	for key := range labels {
 		keys = append(keys, key)
@@ -262,10 +261,11 @@ func (client *Client) ListManagedContainers(ctx context.Context, labels map[stri
 	for _, key := range keys {
 		filter.Add("label", key+"="+labels[key])
 	}
-	summaries, err := client.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: filter})
+	result, err := client.engine.ContainerList(ctx, dockerclient.ContainerListOptions{All: true, Filters: filter})
 	if err != nil {
 		return nil, operationError("list Docker containers", err)
 	}
+	summaries := result.Items
 	containers := make([]Container, 0, len(summaries))
 	for _, summary := range summaries {
 		observed, err := client.InspectContainer(ctx, summary.ID)
@@ -282,18 +282,18 @@ func (client *Client) InspectVolume(ctx context.Context, identifier string) (Vol
 	if client == nil || client.engine == nil || ctx == nil {
 		return Volume{}, operationError("inspect Docker volume", errors.New("Docker client and context are required"))
 	}
-	inspection, err := client.engine.VolumeInspect(ctx, identifier)
+	result, err := client.engine.VolumeInspect(ctx, identifier, dockerclient.VolumeInspectOptions{})
 	if err != nil {
 		return Volume{}, operationError("inspect Docker volume", err)
 	}
-	return volumeSnapshot(inspection), nil
+	return volumeSnapshot(result.Volume), nil
 }
 
 func (client *Client) RemoveVolume(ctx context.Context, identifier string) error {
 	if client == nil || client.engine == nil || ctx == nil || strings.TrimSpace(identifier) == "" {
 		return operationError("remove Docker volume", errors.New("Docker client, context, and volume are required"))
 	}
-	if err := client.engine.VolumeRemove(ctx, identifier, false); err != nil {
+	if _, err := client.engine.VolumeRemove(ctx, identifier, dockerclient.VolumeRemoveOptions{}); err != nil {
 		return operationError("remove Docker volume", err)
 	}
 	return nil
@@ -379,16 +379,15 @@ func labelsMatch(actual, expected map[string]string) bool {
 }
 
 func containerSnapshot(inspection container.InspectResponse) Container {
-	snapshot := Container{Mounts: make([]Mount, 0, len(inspection.Mounts))}
-	if inspection.ContainerJSONBase != nil {
-		snapshot.ID = inspection.ID
-		snapshot.Name = strings.TrimPrefix(inspection.Name, "/")
-		if inspection.State != nil {
-			snapshot.Status = string(inspection.State.Status)
-			snapshot.Running = inspection.State.Running
-			if inspection.State.Health != nil {
-				snapshot.Health = string(inspection.State.Health.Status)
-			}
+	snapshot := Container{
+		ID: inspection.ID, Name: strings.TrimPrefix(inspection.Name, "/"),
+		Mounts: make([]Mount, 0, len(inspection.Mounts)),
+	}
+	if inspection.State != nil {
+		snapshot.Status = string(inspection.State.Status)
+		snapshot.Running = inspection.State.Running
+		if inspection.State.Health != nil {
+			snapshot.Health = string(inspection.State.Health.Status)
 		}
 	}
 	if inspection.Config != nil {
@@ -408,8 +407,8 @@ func containerSnapshot(inspection container.InspectResponse) Container {
 			}
 			for _, binding := range bindings {
 				snapshot.Ports = append(snapshot.Ports, PortBinding{
-					TargetPort: targetPort, Protocol: port.Proto(),
-					HostIP: binding.HostIP, HostPort: binding.HostPort,
+					TargetPort: targetPort, Protocol: string(port.Proto()),
+					HostIP: binding.HostIP.String(), HostPort: binding.HostPort,
 				})
 			}
 		}

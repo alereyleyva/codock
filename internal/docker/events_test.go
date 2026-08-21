@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	dockerevents "github.com/docker/docker/api/types/events"
+	dockerevents "github.com/moby/moby/api/types/events"
 )
 
 func TestCoalesceEventsKeepsOnePendingReconcileWakeup(t *testing.T) {

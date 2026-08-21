@@ -7,9 +7,7 @@ import (
 	"strconv"
 
 	"github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
+	dockerclient "github.com/moby/moby/client"
 )
 
 type EnvironmentOwnership struct {
@@ -56,11 +54,12 @@ func (client *Client) RecoveryResources(ctx context.Context, expected Environmen
 	if client == nil || client.engine == nil || ctx == nil {
 		return RecoveryResources{}, operationError("inspect Docker recovery resources", errors.New("Docker client and context are required"))
 	}
-	containerFilter := filters.NewArgs(filters.Arg("label", LabelComposeProject+"="+expected.ComposeProject))
-	summaries, err := client.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: containerFilter})
+	containerFilter := make(dockerclient.Filters).Add("label", LabelComposeProject+"="+expected.ComposeProject)
+	containerResult, err := client.engine.ContainerList(ctx, dockerclient.ContainerListOptions{All: true, Filters: containerFilter})
 	if err != nil {
 		return RecoveryResources{}, operationError("list Docker recovery containers", err)
 	}
+	summaries := containerResult.Items
 	resources := RecoveryResources{Containers: make([]Container, 0, len(summaries))}
 	for _, summary := range summaries {
 		observed, err := client.InspectContainer(ctx, summary.ID)
@@ -72,11 +71,12 @@ func (client *Client) RecoveryResources(ctx context.Context, expected Environmen
 		}
 		resources.Containers = append(resources.Containers, observed)
 	}
-	networkFilter := filters.NewArgs(filters.Arg("label", LabelComposeProject+"="+expected.ComposeProject))
-	networks, err := client.engine.NetworkList(ctx, network.ListOptions{Filters: networkFilter})
+	networkFilter := make(dockerclient.Filters).Add("label", LabelComposeProject+"="+expected.ComposeProject)
+	networkResult, err := client.engine.NetworkList(ctx, dockerclient.NetworkListOptions{Filters: networkFilter})
 	if err != nil {
 		return RecoveryResources{}, operationError("list Docker recovery networks", err)
 	}
+	networks := networkResult.Items
 	resources.Networks = make([]Network, 0, len(networks))
 	for _, observed := range networks {
 		if err := VerifyRecoveryLabels(observed.Labels, expected); err != nil {
@@ -96,13 +96,13 @@ func (client *Client) CleanupEnvironment(ctx context.Context, expected Environme
 	}
 	result := CleanupResult{Removed: make([]string, 0, len(resources.Containers)+len(resources.Networks))}
 	for _, observed := range resources.Containers {
-		if err := client.engine.ContainerRemove(ctx, observed.ID, container.RemoveOptions{Force: true, RemoveVolumes: false}); err != nil && !errdefs.IsNotFound(err) {
+		if _, err := client.engine.ContainerRemove(ctx, observed.ID, dockerclient.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 			return result, operationError("remove owned Docker container", err)
 		}
 		result.Removed = append(result.Removed, "container:"+observed.ID)
 	}
 	for _, observed := range resources.Networks {
-		if err := client.engine.NetworkRemove(ctx, observed.ID); err != nil && !errdefs.IsNotFound(err) {
+		if _, err := client.engine.NetworkRemove(ctx, observed.ID, dockerclient.NetworkRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 			return result, operationError("remove owned Docker network", err)
 		}
 		result.Removed = append(result.Removed, "network:"+observed.ID)

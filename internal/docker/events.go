@@ -4,8 +4,8 @@ import (
 	"context"
 	"sort"
 
-	dockerevents "github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
+	dockerevents "github.com/moby/moby/api/types/events"
+	dockerclient "github.com/moby/moby/client"
 )
 
 type Event struct {
@@ -18,9 +18,10 @@ type Event struct {
 }
 
 func (client *Client) Subscribe(ctx context.Context, labels map[string]string) (<-chan Event, <-chan error) {
-	filter := filters.NewArgs(
-		filters.Arg("type", string(dockerevents.ContainerEventType)),
-		filters.Arg("type", string(dockerevents.VolumeEventType)),
+	filter := make(dockerclient.Filters).Add(
+		"type",
+		string(dockerevents.ContainerEventType),
+		string(dockerevents.VolumeEventType),
 	)
 	keys := make([]string, 0, len(labels))
 	for key := range labels {
@@ -30,8 +31,8 @@ func (client *Client) Subscribe(ctx context.Context, labels map[string]string) (
 	for _, key := range keys {
 		filter.Add("label", key+"="+labels[key])
 	}
-	messages, errors := client.engine.Events(ctx, dockerevents.ListOptions{Filters: filter})
-	return coalesceEvents(ctx, messages, errors)
+	result := client.engine.Events(ctx, dockerclient.EventsListOptions{Filters: filter})
+	return coalesceEvents(ctx, result.Messages, result.Err)
 }
 
 func coalesceEvents(ctx context.Context, messages <-chan dockerevents.Message, sourceErrors <-chan error) (<-chan Event, <-chan error) {
