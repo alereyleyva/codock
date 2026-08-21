@@ -739,6 +739,28 @@ sh -n scripts/install-development-linux.sh                      PASS
 This closes the reachable source-dependency finding only.
 Release package signing, notarization, provenance, and artifact scanning remain open.
 
+## 2026-08-21 Native Linux Docker Restart Run
+
+The dedicated Ubuntu 24.04 arm64 `codock-linux` VM ran the gated Docker restart E2E against its native Docker Engine 29.1.3.
+The restart command was `sudo systemctl restart docker`, and passwordless sudo was available only inside this disposable VM.
+
+The first run passed in 27.046 seconds.
+The required repeated run then passed 20 of 20 trials in 527.332 seconds.
+Each trial started the four-service project, restarted the real Docker daemon, waited for Docker readiness, and verified HTTP, PostgreSQL, and Redis through the same stable endpoints within 30 seconds.
+The full E2E suite passed afterward in 227.268 seconds, and no containers or Codock-labeled networks remained.
+
+```text
+CODOCK_E2E_DOCKER_RESTART_COMMAND='sudo systemctl restart docker' \
+  go test -tags=e2e ./test/e2e \
+  -run '^TestDockerRestartRestoresStableEndpointsWithinThirtySeconds$' \
+  -count=20 -v -timeout=30m                                    PASS, 20/20, 527.332s
+
+go test -tags=e2e ./test/e2e -count=1 -timeout=20m              PASS, 227.268s
+```
+
+Docker and Compose were real, but this E2E uses injected resolver and listener adapters.
+It does not prove recovery through the installed helper, system service, or stable `127.80.x.y` listeners.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
@@ -778,7 +800,7 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 - Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses on the remaining release targets.
 - Repeat the Caddy gateway through the helper-provided `127.0.0.1:80` listener on the signed macOS package and remaining Linux targets.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
-- Repeat the recovery counts on the missing release hosts and run the gated Docker daemon restart scenario from `quickstart.md`.
+- Repeat the recovery counts through the installed helper on every release target, including Docker daemon restart.
 
 ## Commands Used
 
