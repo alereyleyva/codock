@@ -1,6 +1,6 @@
 # Release Acceptance
 
-**Assessment date**: 2026-08-20
+**Assessment date**: 2026-08-21
 
 **Release outcome**: BLOCKED
 
@@ -99,14 +99,14 @@ The checklist is complete even though release approval is blocked.
 ### SC-010: BLOCKED
 
 - Automated evidence: [`TestOwnedVolumeDeletionSafetyTwentyTrials`](../../test/e2e/volume_safety_test.go#L24) checks exact owned-volume deletion and preservation of ambiguous, external, bind-mounted, and replacement data for 20 trials. [`TestComposeDownPreservesNamedVolumeByDefault`](../../test/integration/down_test.go#L20), [`TestDownIsIsolatedAndRetainsEndpointAllocationAndData`](../../test/e2e/down_isolation_test.go#L15), and [`TestInterruptedUninstallPreservesModifiedArtifactsAndProjectData`](../../test/e2e/uninstall_test.go#L51) cover parts of shutdown and removal preservation.
-- Host evidence: [The 20 current-host volume-safety trials passed](runtime-validation.md#2026-08-19-us4-volume-safety-slice). [Down and forget used real Compose with injected host operations](runtime-validation.md#2026-08-19-us4-down-and-forget-slice). The [native Ubuntu arm64 run](runtime-validation.md#2026-08-20-native-linux-source-development-run) completed receipt-verified uninstall, repeated uninstall, and the ordinary Compose escape hatch with real host operations, but it did not cover every SC-010 data class.
+- Host evidence: [The 20 current-host volume-safety trials passed](runtime-validation.md#2026-08-19-us4-volume-safety-slice). [Down and forget used real Compose with injected host operations](runtime-validation.md#2026-08-19-us4-down-and-forget-slice). The [native Ubuntu arm64 run](runtime-validation.md#2026-08-20-native-linux-source-development-run) and [macOS arm64 source-development run](runtime-validation.md#2026-08-20-macos-source-development-run) completed receipt-verified uninstall, repeated uninstall, and the ordinary Compose escape hatch with real host operations, but they did not cover every SC-010 data class.
 - Human evidence: Not required by SC-010.
 - Decision: `BLOCKED` until one complete real-host protocol verifies normal shutdown and installed Codock removal while preserving every listed data and unrelated-resource class. The explicit deletion half has passing 20-trial evidence.
 
 ### SC-011: BLOCKED
 
 - Automated evidence: The relevant suites exist, but cross-compilation and per-platform tests do not establish host support. [T148 remains open](tasks.md#phase-8-user-story-6---adopt-codock-without-surrendering-project-control-priority-p6).
-- Host evidence: [The release matrix](../../docs/release-support.md#validation-status) has partial macOS arm64 and Ubuntu 24.04 arm64 rows but no supported rows. [Runtime validation](runtime-validation.md#release-matrix) now includes one native rootful Linux run; Docker Desktop, rootless Docker, release packages, and the other Linux rows remain untested.
+- Host evidence: [The release matrix](../../docs/release-support.md#validation-status) has partial macOS arm64 and Ubuntu 24.04 arm64 rows but no supported rows. [Runtime validation](runtime-validation.md#release-matrix) includes complete source-development data paths on those two hosts; Docker Desktop, rootless Docker, release packages, and the other Linux rows remain untested.
 - Human evidence: Not required by SC-011.
 - Decision: `BLOCKED` until SC-001 through SC-005, SC-009 through SC-010, and User Story 6 scenarios 1-13 pass on every matrix combination selected for the release.
 
@@ -119,5 +119,6 @@ The checklist is complete even though release approval is blocked.
 
 ## Release Gates
 
-Release approval remains blocked by the missing macOS helper-backed host path, Docker restart trials, external-peer positive-control test, complete release-target matrix, complete SC-010 data-preservation protocol, and participant protocols.
+Release approval remains blocked by signed package validation, Docker restart trials, external-peer positive-control testing, the complete release-target matrix, the complete SC-010 data-preservation protocol, and participant protocols.
+The source dependency scan passed with zero reachable vulnerabilities on 2026-08-21; package signing and artifact scanning remain open.
 These gaps agree with the [runtime remaining gates](runtime-validation.md#remaining-gates), the open validation tasks in [`tasks.md`](tasks.md), and the [release support matrix](../../docs/release-support.md#validation-status).

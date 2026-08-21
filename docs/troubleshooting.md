@@ -32,6 +32,10 @@ systemctl --user status codock.service
 If the service manager is unavailable, `codock daemon run` provides a foreground development fallback.
 Do not run the daemon as root and do not broaden socket permissions.
 
+On macOS, a source-development LaunchAgent may not inherit the terminal's privacy access to projects under `Desktop`, `Documents`, or `Downloads`.
+Use the foreground fallback for those projects, move a disposable validation copy outside protected folders, or grant access to the eventual signed app through normal macOS privacy controls.
+Do not grant broad filesystem access to the privileged helper; it does not read project source.
+
 ## Docker or Compose fails checks
 
 Check the active context and versions:

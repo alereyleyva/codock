@@ -17,7 +17,7 @@ It does not establish Docker Desktop, rootless Docker, or packaged release suppo
 
 | Operating system | Architecture | Docker distribution | Engine | Compose | Status | Evidence |
 |---|---|---|---|---|---|---|
-| macOS | arm64 | OrbStack | 29.4.0 | 5.1.2 | Partial | Results below; helper and full data-plane validation remain open |
+| macOS | arm64 | OrbStack | 29.4.0 | 5.1.2 | Partial | Source-development helper, full data plane, recovery, uninstall, and escape hatch passed; signed package remains open |
 | macOS | amd64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
 | macOS | arm64 | Docker Desktop | Pending | Pending | Not run | Dedicated release host required |
 | Linux | amd64 | Native and rootless | Pending | Pending | Not run | Dedicated release host required |
@@ -641,7 +641,40 @@ go test -tags=integration ./test/integration \
 
 The current-host quickstart inventory is complete: each item has a PASS, FAIL, or BLOCKED result backed by an attempted command or test.
 This closes T154 as an execution task, but it does not approve a release.
-The private-stream failure, exact volume crash-window gap, macOS helper-backed host path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
+The private-stream failure, exact volume crash-window gap, signed macOS package path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
+
+## 2026-08-20 macOS Source-Development Run
+
+This run used macOS 26.5.2 arm64 with OrbStack Engine 29.4.0 and Docker Compose 5.1.2.
+Both Codock binaries were built locally with the `source-development` profile.
+The installer used the fixed source helper, LaunchDaemon, and LaunchAgent paths.
+
+The first installation attempts found three host-only defects.
+launchd did not inherit a PATH containing Docker, the helper runtime directory inherited `Umask=077` and blocked access to the enrolled user's socket, and loopback aliases were created as `/8` instead of `/32`.
+After those fixes, setup returned `ready` and all 17 doctor checks returned `ok`.
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Helper and service permissions | PASS | The helper and LaunchDaemon were root-owned; receipts were root-owned 0600 files; the helper socket was owned by the enrolled user with mode 0600 |
+| macOS loopback aliases | PASS | Four simultaneous endpoint aliases appeared on `lo0` with `netmask 0xffffffff` and were removed during uninstall |
+| Privileged HTTP listener | PASS | The helper transferred `127.0.0.1:80` to the user daemon; Caddy served both projects by exact hostname |
+| Two conflicting projects | PASS | Two `/tmp` fixture copies reached `ready` with eight endpoints while Docker used distinct random `127.0.0.1` publications |
+| HTTP routing | PASS | Web and API hostnames for both projects returned their distinct fixture identities |
+| PostgreSQL isolation | PASS | Both canonical port 5432 endpoints stored and returned their own project value |
+| Redis isolation | PASS | Both canonical port 6379 endpoints stored and returned their own project value |
+| Selective down | PASS | Stopping project A removed its names, aliases, and listeners while project B continued serving all three protocols |
+| LaunchAgent restart recovery | PASS | Restarting the user daemon restored project B's HTTP and TCP endpoints from persisted desired state |
+| Diagnostics | PASS | `codock doctor --json` returned `status: ok` with all 17 checks passing |
+| Installed uninstall | PASS after retry fix | Cleanup removed aliases, hosts entries, helper files, receipts, generated overrides, user service, and runtime directories while preserving project source and Docker resources |
+| Repeated uninstall | PASS | A residual historical artifact receipt was requeued after the retry fix, converged to `removed`, and a later invocation returned the durable result without a daemon |
+| Ordinary Compose escape hatch | PASS | The unchanged project B source started with plain `docker compose`; HTTP, PostgreSQL, and Redis worked on ports 3000, 8080, 5432, and 6379 |
+| Final host cleanup | PASS | The LaunchAgent and LaunchDaemon were absent, `lo0` contained no Codock aliases, managed names no longer resolved, and validation containers were removed |
+
+The LaunchAgent cannot read projects beneath `~/Documents` when the source-development binary lacks an app bundle with the relevant macOS privacy grant.
+The daemon foreground fallback worked there, and the release quickstart's `/tmp` fixture copies worked through launchd.
+This is a development-profile limitation, not evidence for the future signed app package.
+
+This run does not validate a signed or notarized `.pkg`, Docker Desktop, another macOS release, a Docker daemon restart, or physical-peer LAN isolation.
 
 ## 2026-08-20 Native Linux Source-Development Run
 
@@ -684,6 +717,28 @@ The installed uninstall also exposed the missing no-daemon result path for a sec
 This is not release-package evidence.
 No Debian package was assembled, rootless Docker was not used, Docker itself was not restarted during an active operation, and no external peer tested LAN isolation.
 
+## 2026-08-21 Dependency Security Validation
+
+The source dependency graph initially exposed 29 reachable vulnerabilities across 13 modules.
+Updating Caddy to 2.11.4 removed the affected Caddy, Smallstep, Nebula, QUIC, and `x/crypto` paths.
+Codock then moved from the monolithic `github.com/docker/docker` module to `github.com/moby/moby/client` 0.5.1 and `github.com/moby/moby/api` 1.55.0.
+The modular client excludes the Moby daemon and plugin code that Codock does not use.
+
+Commands and outcomes:
+
+```text
+make vuln                                                       PASS, 0 reachable vulnerabilities
+go test ./...                                                   PASS
+go test -race ./...                                             PASS
+go vet ./...                                                    PASS
+sh -n scripts/install-development-macos.sh                      PASS
+sh -n scripts/install-development-linux.sh                      PASS
+```
+
+`govulncheck` also reported two vulnerabilities in imported packages and two in required modules, but found no call path from Codock to those symbols.
+This closes the reachable source-dependency finding only.
+Release package signing, notarization, provenance, and artifact scanning remain open.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
@@ -716,12 +771,12 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 
 - Repeat the same runtime scenarios with Docker Desktop on current and previous supported macOS releases.
 - Run on the remaining supported Linux families and every rootless Docker configuration.
-- Validate privileged macOS `/32` alias creation, reconciliation, and removal through the signed helper.
+- Repeat macOS `/32` alias creation, reconciliation, and removal through the signed release helper.
 - Validate low-port listener descriptor passing for HTTP port 80 and TCP ports below 1024.
 - Repeat the private control graph, config-content, and environment-backed-secret test on every supported Compose release target.
 - Repeat the helper-provisioned TCP proxy and stable `127.80.x.y` address path on the remaining release targets.
 - Repeat PostgreSQL and Redis same-port isolation through those helper-provisioned addresses on the remaining release targets.
-- Repeat the Caddy gateway through the helper-provided `127.0.0.1:80` listener on macOS and the remaining Linux targets.
+- Repeat the Caddy gateway through the helper-provided `127.0.0.1:80` listener on the signed macOS package and remaining Linux targets.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
 - Repeat the recovery counts on the missing release hosts and run the gated Docker daemon restart scenario from `quickstart.md`.
 

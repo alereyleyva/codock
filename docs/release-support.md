@@ -1,6 +1,6 @@
 # Release support
 
-This page records release eligibility and completed validation as of 2026-08-20.
+This page records release eligibility and completed validation as of 2026-08-21.
 Eligibility comes from the [release contract](../specs/001-codock-local-orchestration/spec.md#release-contract).
 An eligible target is not supported until its package and full host path pass release validation.
 
@@ -48,10 +48,11 @@ Do not treat the cross-compiled binaries as validated packages.
 | Arch Linux rolling | amd64 | Docker Engine | Pending | Pending | Arch package and validation snapshot: pending | Pending |
 | Arch Linux rolling | arm64 | Docker Engine | Pending | Pending | Arch package and validation snapshot: pending | Pending |
 
-The macOS OrbStack row used real Docker and Compose resources, but host networking was injected for the full data path.
+The macOS OrbStack row passed the real source-development helper, `/32` aliases, port 80 transfer, HTTP and TCP routing, LaunchAgent recovery, and uninstall path.
+It did not use the signed and notarized release package.
 The Ubuntu 24.04 arm64 row used the real source-development helper, port 80 listener, loopback addresses, systemd services, restart recovery, and uninstall path.
 It did not use a release package or rootless Docker.
-Physical-LAN isolation, Docker restart, macOS helper operation, and package lifecycle remain unvalidated.
+Physical-LAN isolation, Docker restart, signed macOS helper operation, and package lifecycle remain unvalidated.
 See the [runtime evidence](../specs/001-codock-local-orchestration/runtime-validation.md) for test scope and failures.
 
 ## Build artifacts
@@ -61,6 +62,7 @@ Cross-building proves compilation only.
 
 The repository contains macOS installer metadata and Linux systemd service metadata.
 It does not yet assemble a signed and notarized macOS installer or native Linux packages.
+The current source dependency graph passed `govulncheck` with no reachable vulnerabilities on 2026-08-21.
 Package download instructions will be added only after those artifacts pass the matrix above.
 
 Next: [install Codock](install.md) or read the [security model](security.md).
