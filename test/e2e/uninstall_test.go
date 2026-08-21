@@ -50,11 +50,7 @@ func TestRepeatedSetupConvergesThroughInjectedHostOperations(t *testing.T) {
 
 func TestInterruptedUninstallPreservesModifiedArtifactsAndProjectData(t *testing.T) {
 	root := t.TempDir()
-	runtimeRoot := filepath.Join(root, "runtime")
 	generatedRoot := filepath.Join(root, "state", "generated")
-	if err := os.MkdirAll(runtimeRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(generatedRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +85,9 @@ func TestInterruptedUninstallPreservesModifiedArtifactsAndProjectData(t *testing
 	}
 	helperCalls := 0
 	reconciler, err := reconcile.NewUninstallReconciler(reconcile.UninstallOptions{
-		Service: e2eServiceUninstaller{}, RuntimeRoot: runtimeRoot, GeneratedRoot: generatedRoot,
-		Artifacts: e2eArtifactSource{artifacts: artifacts},
-		Helper: e2eHelperUninstaller{uninstall: func(context.Context) (reconcile.HelperUninstallResult, error) {
+		GeneratedRoot: generatedRoot,
+		Artifacts:     e2eArtifactSource{artifacts: artifacts},
+		Runtime: e2eRuntimeUninstaller{uninstall: func(context.Context) (reconcile.HelperUninstallResult, error) {
 			helperCalls++
 			if helperCalls == 1 {
 				return reconcile.HelperUninstallResult{}, context.Canceled
@@ -239,10 +235,6 @@ func (step *filesystemSetupStep) Apply(context.Context) ([]reconcile.SetupChange
 	return []reconcile.SetupChange{{Name: step.name, Description: "Configure " + step.name, Privileged: step.privileged, Status: status}}, nil
 }
 
-type e2eServiceUninstaller struct{}
-
-func (e2eServiceUninstaller) Remove(context.Context) error { return nil }
-
 type e2eArtifactSource struct {
 	artifacts []domain.GeneratedArtifact
 }
@@ -251,11 +243,11 @@ func (source e2eArtifactSource) GeneratedArtifacts(context.Context) ([]domain.Ge
 	return source.artifacts, nil
 }
 
-type e2eHelperUninstaller struct {
+type e2eRuntimeUninstaller struct {
 	uninstall func(context.Context) (reconcile.HelperUninstallResult, error)
 }
 
-func (uninstaller e2eHelperUninstaller) Uninstall(ctx context.Context) (reconcile.HelperUninstallResult, error) {
+func (uninstaller e2eRuntimeUninstaller) QuiesceAndUninstall(ctx context.Context) (reconcile.HelperUninstallResult, error) {
 	return uninstaller.uninstall(ctx)
 }
 
