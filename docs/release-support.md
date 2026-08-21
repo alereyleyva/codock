@@ -51,8 +51,9 @@ Do not treat the cross-compiled binaries as validated packages.
 The macOS OrbStack row passed the real source-development helper, `/32` aliases, port 80 transfer, HTTP and TCP routing, LaunchAgent recovery, and uninstall path.
 It did not use the signed and notarized release package.
 The Ubuntu 24.04 arm64 row used the real source-development helper, port 80 listener, loopback addresses, systemd services, restart recovery, and uninstall path.
+The installed path recovered HTTP, PostgreSQL, and Redis after 20 real Docker daemon restarts.
 It did not use a release package or rootless Docker.
-Physical-LAN isolation, Docker restart through the installed host path, signed macOS helper operation, and package lifecycle remain unvalidated.
+Physical-LAN isolation, installed-path Docker restart on the other matrix rows, signed macOS helper operation, and package lifecycle remain unvalidated.
 See the [runtime evidence](../specs/001-codock-local-orchestration/runtime-validation.md) for test scope and failures.
 
 ## Build artifacts

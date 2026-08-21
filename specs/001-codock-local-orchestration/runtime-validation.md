@@ -641,7 +641,7 @@ go test -tags=integration ./test/integration \
 
 The current-host quickstart inventory is complete: each item has a PASS, FAIL, or BLOCKED result backed by an attempted command or test.
 This closes T154 as an execution task, but it does not approve a release.
-The private-stream failure, exact volume crash-window gap, signed macOS package path, Docker restart gate, physical-peer gate, remaining release hosts, and participant protocols remain open.
+The exact volume crash-window gap, signed macOS package path, installed recovery matrix, physical-peer gate, remaining release hosts, and participant protocols remain open.
 
 ## 2026-08-20 macOS Source-Development Run
 
@@ -760,6 +760,51 @@ go test -tags=e2e ./test/e2e -count=1 -timeout=20m              PASS, 227.268s
 
 Docker and Compose were real, but this E2E uses injected resolver and listener adapters.
 It does not prove recovery through the installed helper, system service, or stable `127.80.x.y` listeners.
+
+The VM then installed the current `source-development` binaries from a fresh user state.
+Setup returned `ready`, `doctor` passed all 17 checks, and project A reached `ready` through the systemd user daemon, root helper, real hosts entries, port 80, and stable `127.80.x.y` TCP listeners.
+
+The first manual loop recovered one restart and then hung because its client probes had no connection timeout.
+After adding bounded probes, another attempt recovered two restarts before Ubuntu rejected the third start with `Result=start-limit-hit`; this VM limits `docker.service` to three starts per minute.
+These attempts are harness failures, not passing recovery trials.
+
+The final run reset the service failure state and left 20 seconds between trials to stay below the systemd start limit.
+It passed 20 of 20 Docker restarts.
+After Docker reported ready, the installed path recovered both HTTP endpoints, PostgreSQL `SELECT 1`, and Redis `PONG` in one to three seconds on every trial.
+The Codock user service and root helper stayed active throughout.
+
+Final `doctor` output was `ok` with all 17 checks passing.
+Installed uninstall returned `removed`, preserved the project source and containers, and removed the helper, service, aliases, hosts entry, receipt, and generated override.
+Plain `docker compose -p project-a down --remove-orphans` then removed the preserved containers and network.
+Docker remained active, while Codock services, `127.80.x.y` addresses, managed names, and validation containers were absent.
+
+## 2026-08-21 Compose 2.40 Compatibility Validation
+
+The final Linux race run exposed two failures in the private Compose control path.
+`TestComposeCapturedGraphCanonicalRuntime` consistently lost `ROOT_IMAGE` when Compose 2.40.3 read the root interpolation environment from a FIFO.
+The older stream spike also rewrote FIFO payloads without waiting for the current reader to close and timed out with Compose waiting on control streams.
+
+Codock now parses captured root interpolation files in memory with the official Compose dotenv parser and passes the resolved values only to the Compose process environment.
+Implicit `.env` loading stays disabled, so a file created after capture cannot affect the operation.
+Include, extends, service `env_file`, config, secret, and canonical model inputs still use private streams or process environment and create no Codock credential file.
+The spike writer now waits for each reader to close before serving another read.
+
+Validation results:
+
+```text
+go test -race -tags=integration ./test/integration \
+  -run '^TestComposeCapturedGraphCanonicalRuntime$' -count=3       PASS, 3/3, 37.974s
+
+go test -race -tags=integration ./test/integration \
+  -run '^TestComposePrivateStreamsAndCanonicalLifecycleHandoff$'  PASS, 1.777s
+
+go test -race -tags=integration ./test/integration -count=1       PASS, Linux, 61.032s
+go test -race -tags=e2e ./test/e2e -count=1                       PASS, Linux, 230.154s
+go test -race -tags=integration ./test/integration \
+  -run '^Test(ComposeCapturedGraphCanonicalRuntime|ComposePrivateStreamsAndCanonicalLifecycleHandoff)$' \
+  -count=1                                                        PASS, macOS, 17.732s
+make vuln                                                         PASS, 0 reachable vulnerabilities
+```
 
 ## Conclusions
 

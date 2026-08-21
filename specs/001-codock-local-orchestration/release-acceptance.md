@@ -22,7 +22,7 @@ The checklist is complete even though release approval is blocked.
 | SC-002 | BLOCKED | Its required same acceptance run is not complete on the real host path. |
 | SC-003 | BLOCKED | The 20 runs used the injected host adapter rather than the release host path. |
 | SC-004 | BLOCKED | Canonical-port tests and project-isolation tests are separate; helper-provisioned same-port project endpoints have not run. |
-| SC-005 | BLOCKED | All three recovery cases reached 20 trials, but Codock and Docker restart runs used injected host listeners and release-target coverage is incomplete. |
+| SC-005 | BLOCKED | All three recovery cases reached 20 trials, and Linux Docker restart passed through the installed path; the complete recovery set has not passed on every release target. |
 | SC-006 | BLOCKED | The ten-participant protocol has not run. |
 | SC-007 | PASS | All 100 trials for each command passed with a four-logical-CPU cpuset and quota, `GOMAXPROCS=4`, an 8-GiB hard memory limit, and SSD-backed storage. |
 | SC-008 | BLOCKED | Automated scripts passed, but the required ten-participant result has not been collected. |
@@ -64,7 +64,7 @@ The checklist is complete even though release approval is blocked.
 ### SC-005: BLOCKED
 
 - Automated evidence: [`TestContainerRestartRebindsStableEndpointsWithinThirtySeconds`](../../test/e2e/recovery_test.go#L20), [`TestDaemonRestartRestoresRoutesListenersAndStatusesWithinThirtySeconds`](../../test/e2e/recovery_test.go#L60), and the gated [`TestDockerRestartRestoresStableEndpointsWithinThirtySeconds`](../../test/e2e/recovery_test.go#L108) implement the three recovery cases.
-- Host evidence: [The recovery run](runtime-validation.md#2026-08-19-us4-recovery-and-interruption-slice) records service recreation at 20 of 20. [The quickstart run](runtime-validation.md#2026-08-20-t154-quickstart-run) records 20 Codock restarts with injected host listeners. [The native Linux Docker restart run](runtime-validation.md#2026-08-21-native-linux-docker-restart-run) records 20 real Docker daemon restarts with injected host listeners. The installed helper path and other release targets remain open.
+- Host evidence: [The recovery run](runtime-validation.md#2026-08-19-us4-recovery-and-interruption-slice) records service recreation at 20 of 20. [The quickstart run](runtime-validation.md#2026-08-20-t154-quickstart-run) records 20 Codock restarts with injected host listeners. [The native Linux Docker restart run](runtime-validation.md#2026-08-21-native-linux-docker-restart-run) records 20 real Docker daemon restarts first with injected listeners and then through the installed source-development helper, resolver, and listeners. Other release targets and the full installed recovery set remain open.
 - Human evidence: Not required by SC-005.
 - Decision: `BLOCKED` until the same 20-trial recovery set passes through the installed host path on every release target with all prerequisites verified before each trial.
 
