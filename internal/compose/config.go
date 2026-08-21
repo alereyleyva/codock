@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/alereyleyva/codock/internal/logging"
+	"github.com/compose-spec/compose-go/v2/dotenv"
 )
 
 const MaxEnvironmentSecretBytes = 128 << 10
@@ -64,6 +66,10 @@ func CaptureCanonicalModel(ctx context.Context, request ConfigRequest) (*Model, 
 	if executor == nil {
 		executor = processExecutor{}
 	}
+	environment, err := capturedInterpolationEnvironment(request.Graph, request.Environment)
+	if err != nil {
+		return nil, err
+	}
 	var namespaceRoot string
 	payloads := make(map[string][]byte, len(request.Graph.Sources)+len(request.Overrides))
 	for path, source := range request.Graph.Sources {
@@ -89,9 +95,6 @@ func CaptureCanonicalModel(ctx context.Context, request ConfigRequest) (*Model, 
 		for _, profile := range request.Profiles {
 			arguments = append(arguments, "--profile", profile)
 		}
-		for _, envFile := range request.Graph.InterpolationFiles {
-			arguments = append(arguments, "--env-file", paths[envFile])
-		}
 		for _, composeFile := range request.Graph.ComposeFiles {
 			arguments = append(arguments, "--file", paths[composeFile])
 		}
@@ -103,7 +106,7 @@ func CaptureCanonicalModel(ctx context.Context, request ConfigRequest) (*Model, 
 			Name: "docker",
 			Args: arguments,
 			Dir:  request.Graph.Root,
-			Env:  commandEnvironment(request.Environment),
+			Env:  commandEnvironment(environment),
 		})
 	})
 	defer clear(result.Stdout)
@@ -121,6 +124,50 @@ func CaptureCanonicalModel(ctx context.Context, request ConfigRequest) (*Model, 
 	}
 	remapNamespace(data, namespaceRoot, request.Graph.Root)
 	return &Model{Data: data}, nil
+}
+
+func capturedInterpolationEnvironment(graph *ControlGraph, values map[string]string) (map[string]string, error) {
+	current := make(map[string]string, len(os.Environ())+len(values))
+	for _, variable := range os.Environ() {
+		name, value, _ := strings.Cut(variable, "=")
+		current[name] = value
+	}
+	for name, value := range values {
+		current[name] = value
+	}
+
+	parsed := make(map[string]string)
+	lookup := func(name string) (string, bool) {
+		if value, ok := current[name]; ok {
+			return value, true
+		}
+		value, ok := parsed[name]
+		return value, ok
+	}
+	for _, path := range graph.InterpolationFiles {
+		source, ok := graph.Sources[path]
+		if !ok || source.Kind != SourceEnv {
+			return nil, fmt.Errorf("captured Compose interpolation environment %q is unavailable", path)
+		}
+		fileValues, err := dotenv.UnmarshalBytesWithLookup(source.Data, lookup)
+		if err != nil {
+			return nil, fmt.Errorf("parse captured Compose interpolation environment %q", path)
+		}
+		for name, value := range fileValues {
+			parsed[name] = value
+		}
+	}
+
+	result := make(map[string]string, len(values)+len(parsed))
+	for name, value := range values {
+		result[name] = value
+	}
+	for name, value := range parsed {
+		if _, exists := current[name]; !exists {
+			result[name] = value
+		}
+	}
+	return result, nil
 }
 
 func (model *Model) JSON() ([]byte, error) {

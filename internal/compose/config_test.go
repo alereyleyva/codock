@@ -68,6 +68,50 @@ func TestCaptureCanonicalModelAndPrepareMemoryOnlyRuntimeInputs(t *testing.T) {
 	}
 }
 
+func TestCaptureCanonicalModelUsesCapturedInterpolationEnvironment(t *testing.T) {
+	tests := []struct {
+		name            string
+		environmentFile bool
+		imageExpected   bool
+	}{
+		{name: "captured environment", environmentFile: true, imageExpected: true},
+		{name: "no captured environment"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, "compose.yaml", "services: {}\n")
+			if test.environmentFile {
+				writeTestFile(t, root, ".env", "CODOCK_CAPTURED_BASE=busybox\nCODOCK_CAPTURED_IMAGE=${CODOCK_CAPTURED_BASE}:1.37\n")
+			}
+			graph, err := CaptureControlGraph(root, CaptureOptions{ComposeFiles: []string{"compose.yaml"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer graph.Close()
+
+			executor := executorFunc(func(_ context.Context, command Command) (CommandResult, error) {
+				if !containsSequence(command.Env, "COMPOSE_DISABLE_ENV_FILE=1") {
+					t.Fatal("Compose implicit environment files are enabled")
+				}
+				if containsSequence(command.Args, "--env-file") {
+					t.Fatalf("Compose command still uses an interpolation environment stream: %v", command.Args)
+				}
+				imagePresent := containsSequence(command.Env, "CODOCK_CAPTURED_IMAGE=busybox:1.37")
+				if imagePresent != test.imageExpected {
+					t.Fatalf("captured image present = %t, want %t", imagePresent, test.imageExpected)
+				}
+				return CommandResult{Stdout: []byte(`{"services":{}}`)}, nil
+			})
+			model, err := CaptureCanonicalModel(context.Background(), ConfigRequest{Graph: graph, ProjectName: "project", Executor: executor})
+			if err != nil {
+				t.Fatal(err)
+			}
+			model.Close()
+		})
+	}
+}
+
 func TestPrepareRuntimeRejectsSecretsThatCannotUseProcessEnvironment(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "compose.yaml", "services: {}\n")

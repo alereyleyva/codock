@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -78,7 +79,6 @@ test "$(cat path-marker.txt)" = "runtime-path-ok"
 	rootComposePath := filepath.Join(controlRoot, "compose.yaml")
 	includedComposePath := filepath.Join(controlRoot, "included.yaml")
 	extendedComposePath := filepath.Join(controlRoot, "extended.yaml")
-	rootEnvPath := filepath.Join(controlRoot, "root.env")
 	includeEnvPath := filepath.Join(controlRoot, "include.env")
 	serviceEnvPath := filepath.Join(controlRoot, "service.env")
 
@@ -135,15 +135,14 @@ secrets:
 		{path: rootComposePath, data: []byte(rootCompose)},
 		{path: includedComposePath, data: []byte(includedCompose)},
 		{path: extendedComposePath, data: []byte(extendedCompose)},
-		{path: rootEnvPath, data: []byte("SPIKE_IMAGE=alpine:3.21\nROOT_INTERPOLATED=from-root-env\n")},
 		{path: includeEnvPath, data: []byte("INCLUDED_INTERPOLATED=from-include-env\n")},
 		{path: serviceEnvPath, data: []byte("ENV_FILE_CREDENTIAL=" + envCredential + "\n")},
 	}
-	canonicalJSON, configStderr, err := runComposeWithStreams(
+	canonicalJSON, configStderr, err := runComposeWithStreamsAndEnvironment(
 		ctx,
 		controlStreams,
+		map[string]string{"SPIKE_IMAGE": "alpine:3.21", "ROOT_INTERPOLATED": "from-root-env"},
 		"--project-directory", projectRoot,
-		"--env-file", rootEnvPath,
 		"--project-name", projectName,
 		"--profile", "control-only",
 		"--file", rootComposePath,
@@ -244,7 +243,7 @@ secrets:
 	}
 
 	assertDockerProjectAbsent(t, ctx, projectName)
-	t.Logf("T028 PASS: Docker Compose %s consumed 6 private control streams and a canonical lifecycle stream; config content and the environment-backed secret required no Codock credential files", strings.TrimSpace(string(composeVersion)))
+	t.Logf("T028 PASS: Docker Compose %s consumed 5 private control streams, an in-memory interpolation environment, and a canonical lifecycle stream; config content and the environment-backed secret required no Codock credential files", strings.TrimSpace(string(composeVersion)))
 }
 
 func runComposeWithStreams(ctx context.Context, streams []composeStream, args ...string) ([]byte, string, error) {
@@ -342,6 +341,28 @@ func serveComposeStream(writer composeStreamWriter) {
 		if closeErr != nil {
 			writer.done <- closeErr
 			return
+		}
+		if err := waitForComposeStreamReaderClose(writer); err != nil {
+			writer.done <- err
+			return
+		}
+	}
+}
+
+func waitForComposeStreamReaderClose(writer composeStreamWriter) error {
+	for {
+		descriptor, err := syscall.Open(writer.stream.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0o600)
+		if errors.Is(err, syscall.ENXIO) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_ = syscall.Close(descriptor)
+		select {
+		case <-writer.stop:
+			return nil
+		case <-time.After(time.Millisecond):
 		}
 	}
 }
