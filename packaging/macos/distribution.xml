@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>Codock Host Helper</title>
+  <title>Codock</title>
   <organization>com.codock</organization>
   <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
-  <options customize="never" require-scripts="false" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
+  <options customize="never" require-scripts="false" rootVolumeOnly="true" hostArchitectures="__HOST_ARCHITECTURE__"/>
   <choices-outline>
     <line choice="com.codock.host-helper.pkg"/>
   </choices-outline>

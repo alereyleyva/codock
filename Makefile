@@ -1,13 +1,22 @@
 GO ?= go
 GOFLAGS ?=
 BIN_DIR ?= bin
+VERSION ?=
+ARCH ?= $(shell $(GO) env GOARCH)
+PACKAGE_FLAGS ?=
 
-.PHONY: build install-development-macos install-development-linux test unit race integration e2e fuzz vuln fmt vet clean
+.PHONY: build package-macos package-debian install-development-macos install-development-linux test unit race integration e2e fuzz vuln fmt vet clean
 
 build:
 	mkdir -p $(BIN_DIR)
 	$(GO) build $(GOFLAGS) -o $(BIN_DIR)/codock ./cmd/codock
 	$(GO) build $(GOFLAGS) -o $(BIN_DIR)/codock-host-helper ./cmd/codock-host-helper
+
+package-macos:
+	./scripts/build-release-macos.sh --version "$(VERSION)" --arch "$(ARCH)" $(PACKAGE_FLAGS)
+
+package-debian:
+	./scripts/build-release-debian.sh --version "$(VERSION)" --arch "$(ARCH)"
 
 install-development-macos:
 	./scripts/install-development-macos.sh
