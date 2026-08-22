@@ -117,8 +117,15 @@ func (service *MaintenanceService) Close() {
 }
 
 func (service *MaintenanceService) PreviewSetup(ctx context.Context) (SetupPreviewResponse, error) {
-	if service == nil || service.setup == nil {
+	if service == nil || service.store == nil || service.setup == nil {
 		return SetupPreviewResponse{}, errors.New("setup service is unavailable")
+	}
+	maintenance, err := service.store.MaintenanceState(ctx)
+	if err != nil {
+		return SetupPreviewResponse{}, err
+	}
+	if maintenance.UninstallOperationID != "" {
+		return SetupPreviewResponse{}, domain.NewProblem(domain.ErrorCodeConflict, "Setup intake is closed because uninstall was accepted.", "setup", "Complete uninstall before installing Codock again.", nil)
 	}
 	result, err := service.setup.Preview(ctx)
 	if err != nil {

@@ -104,6 +104,10 @@ func TestMaintenanceServiceReturnsClosedIntakeProblemAndAllowsAcceptedRetry(t *t
 	if !errors.As(err, &problem) || problem.Code != domain.ErrorCodeConflict {
 		t.Fatalf("closed intake error = %v", err)
 	}
+	_, err = service.PreviewSetup(context.Background())
+	if !errors.As(err, &problem) || problem.Code != domain.ErrorCodeConflict {
+		t.Fatalf("closed intake preview error = %v", err)
+	}
 	operation, err := store.Operation(context.Background(), uninstall.Operation.ID)
 	if err != nil || operation.Status != domain.OperationStatusQueued {
 		t.Fatalf("unimplemented uninstall operation = %#v, %v", operation, err)
