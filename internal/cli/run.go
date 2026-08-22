@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/alereyleyva/codock/internal/app"
 	"github.com/alereyleyva/codock/internal/daemon"
@@ -37,15 +38,19 @@ type completedUninstallStore interface {
 	Close() error
 }
 
+const setupDaemonDialAttempts = 150
+
 type runDependencies struct {
-	dial        func(context.Context, daemon.ClientOptions) (daemonClient, error)
-	paths       func() (platform.Paths, error)
-	goos        string
-	uid         func() int
-	userHomeDir func() (string, error)
-	lookupEnv   func(string) (string, bool)
-	lstat       func(string) (os.FileInfo, error)
-	openState   func(context.Context, string) (completedUninstallStore, error)
+	dial            func(context.Context, daemon.ClientOptions) (daemonClient, error)
+	paths           func() (platform.Paths, error)
+	goos            string
+	uid             func() int
+	userHomeDir     func() (string, error)
+	lookupEnv       func(string) (string, bool)
+	lstat           func(string) (os.FileInfo, error)
+	openState       func(context.Context, string) (completedUninstallStore, error)
+	installDaemon   func(context.Context) error
+	waitDaemonRetry func(context.Context) error
 }
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -65,6 +70,19 @@ func productionRunDependencies() runDependencies {
 		lstat:       os.Lstat,
 		openState: func(ctx context.Context, path string) (completedUninstallStore, error) {
 			return state.OpenReadOnly(ctx, path)
+		},
+		installDaemon: func(ctx context.Context) error {
+			return installDaemon(ctx, productionDaemonDependencies())
+		},
+		waitDaemonRetry: func(ctx context.Context) error {
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			}
 		},
 	}
 }
@@ -94,6 +112,9 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, depend
 			}
 		}
 		client, err := dependencies.dial(ctx, daemon.ClientOptions{BuildInfo: app.CurrentBuildInfo()})
+		if err != nil && args[0] == "setup" {
+			client, err = installAndDialSetupDaemon(ctx, dependencies)
+		}
 		if err != nil {
 			if args[0] == "uninstall" {
 				command, parseErr := ParseUninstallCommand(args[1:])
@@ -107,6 +128,30 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, depend
 		return RunWithClient(ctx, args, stdout, stderr, client)
 	}
 	return run(ctx, args, stdout, stderr, productionDaemonDependencies())
+}
+
+func installAndDialSetupDaemon(ctx context.Context, dependencies runDependencies) (daemonClient, error) {
+	if dependencies.installDaemon == nil || dependencies.waitDaemonRetry == nil {
+		return nil, errors.New("setup daemon bootstrap is unavailable")
+	}
+	if err := dependencies.installDaemon(ctx); err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for attempt := 0; attempt < setupDaemonDialAttempts; attempt++ {
+		client, err := dependencies.dial(ctx, daemon.ClientOptions{BuildInfo: app.CurrentBuildInfo()})
+		if err == nil {
+			return client, nil
+		}
+		lastErr = err
+		if attempt == setupDaemonDialAttempts-1 {
+			break
+		}
+		if err := dependencies.waitDaemonRetry(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return nil, lastErr
 }
 
 func renderCompletedUninstall(ctx context.Context, stdout io.Writer, command UninstallCommand, dependencies runDependencies) bool {
