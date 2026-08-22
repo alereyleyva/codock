@@ -806,6 +806,68 @@ go test -race -tags=integration ./test/integration \
 make vuln                                                         PASS, 0 reachable vulnerabilities
 ```
 
+## 2026-08-22 Release Package Validation
+
+The package builders produced macOS `.pkg` and Debian `.deb` candidates for `amd64` and `arm64`.
+The macOS builds used the explicit `--unsigned` inspection mode because no Developer ID or App Store Connect credentials were available.
+Both macOS payloads contained the app, command link, helper, and LaunchDaemon at their fixed release paths with the expected architecture, ownership, and modes.
+Their checksums passed:
+
+```text
+b6504d06cdad70de7e104142dbd9148cb33599c28b48589225be28e7d4a32201  codock-0.1.0-darwin-arm64-unsigned.pkg
+f3e581772072b960945688bf70f07b6ffda762fae750ff96776209fc0040da5b  codock-0.1.0-darwin-amd64-unsigned.pkg
+```
+
+Repeated macOS package builds were not byte-identical because `pkgbuild` and `productbuild` add package metadata that was not normalized.
+No unsigned package was installed, and this evidence does not cover signing, notarization, stapling, Gatekeeper, or release-helper execution.
+
+The Debian builder produced root-owned packages for both architectures.
+Two consecutive arm64 builds were byte-identical:
+
+```text
+2be822b5fa61cd3e7a12dbe8d56d275fd48d396dcc4f18ec9a549245514b7ddb  codock_0.1.0_arm64.deb
+634b12e375e33f799c9762c62baf4be95f9c1d41b8400801b021b2d5ae3309bd  codock_0.1.0_amd64.deb
+```
+
+Ubuntu 24.04 arm64 installed the arm64 package with `dpkg`.
+Before setup, the package payload was root-owned, the helper and user daemon were inactive, `/var/lib/codock` was `0700`, and the package had not started an unenrolled helper.
+
+The first lifecycle attempt exposed two release defects.
+`codock setup` could not register the per-user service after package installation, so setup now installs that service after an initial failed daemon connection and retries the connection for up to 15 seconds.
+The helper also retained its source-development mode because its linker variables were addressed by module path instead of `main`; the builders now target `main.*` and a contract test covers every build script.
+
+A preserved completed-uninstall database then showed that setup elevation ran before the daemon rejected closed setup intake.
+That partial attempt enrolled a helper without an accepted setup operation.
+Setup preview now rejects closed intake before returning any elevation request.
+The orphan contained only the two package service-artifact receipts, was archived, and was not counted as a passing lifecycle.
+
+The clean package run passed:
+
+```text
+dpkg -i codock_0.1.0_arm64.deb                         PASS
+codock setup                                            PASS, ready
+codock setup                                            PASS, repeated
+codock doctor --json                                    PASS, 17/17
+codock up                                                PASS, project-a/main ready
+HTTP project-a and API probes                           PASS
+PostgreSQL SELECT 1 and Redis PONG                      PASS
+codock uninstall                                        PASS, removed
+dpkg -r codock; dpkg -P codock                          PASS
+go test ./... -count=1                                  PASS
+go test -race ./... -count=1                            PASS
+go vet ./...                                            PASS
+make vuln                                               PASS, 0 reachable vulnerabilities
+actionlint .github/workflows/release.yml                 PASS
+```
+
+Codock uninstall removed its daemon, helper activation, resolver entries, listeners, and generated override while preserving the Compose containers and project source as specified.
+Plain `docker compose -p project-a down` removed the preserved containers afterward.
+Package removal deleted all payload paths and retained the root and user state directories.
+The VM ended with Docker active, no Codock package, no Codock services, and no validation containers.
+
+The release workflow now builds both package formats and fails closed on macOS unless signing and notarization credentials are present.
+The workflow passed `actionlint`, but its credentialed macOS path has not executed.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:
@@ -828,7 +890,8 @@ The host helper and descriptor-passing design remain required.
 
 The Ubuntu arm64 VM also passed the complete helper-backed path with native Docker.
 It used real `/etc/hosts` updates, Linux `127/8` addresses, port 80 descriptor transfer, canonical PostgreSQL and Redis listeners, daemon restart recovery, and receipt-verified uninstall.
-That evidence applies only to the source-development profile on Ubuntu 24.04 arm64.
+The release `.deb` repeated setup, diagnostics, HTTP, PostgreSQL, Redis, Codock uninstall, and package removal on the same host.
+The 20 Docker restart trials still apply only to the source-development profile.
 
 Compose accepts the full control graph and canonical lifecycle model through named pipes.
 Runtime configs work as canonical config `content`, and runtime secrets work as environment-backed Compose secrets.
@@ -846,6 +909,7 @@ OrbStack does not support config or secret FIFOs because it bind-mounts those so
 - Repeat the Caddy gateway through the helper-provided `127.0.0.1:80` listener on the signed macOS package and remaining Linux targets.
 - Validate LAN isolation from a separate physical or network-namespace peer; same-host LAN-address refusal is useful but not sufficient release evidence.
 - Repeat the recovery counts through the installed helper on every release target, including Docker daemon restart.
+- Run the macOS package workflow with real Developer ID and App Store Connect credentials, then install and remove the signed and notarized packages on every selected macOS row.
 
 ## Commands Used
 

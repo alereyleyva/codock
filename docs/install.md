@@ -1,6 +1,7 @@
 # Install Codock
 
-Codock does not yet have a validated end-user package.
+Codock does not yet have a published, fully supported end-user package.
+The Debian package lifecycle has passed on Ubuntu 24.04 arm64, but the complete release matrix is still open.
 The [release matrix](release-support.md) lists every open package and host gate.
 
 Do not install only the two raw binaries and expect `codock setup` to work.
@@ -60,6 +61,17 @@ make test
 
 The binaries are written to `bin/`.
 This is useful for development and tests, but it is not a supported installation and does not create a trusted helper package.
+
+Release maintainers can build package candidates with an explicit version and architecture:
+
+```bash
+make package-debian VERSION=0.1.0 ARCH=arm64
+make package-macos VERSION=0.1.0 ARCH=arm64 PACKAGE_FLAGS=--unsigned
+```
+
+The Debian target must run on Linux.
+The macOS target requires macOS package tools and signs and notarizes by default.
+`--unsigned` is only for local package inspection and does not produce a release artifact.
 
 Do not invent a privileged source-install procedure.
 The package trust, ownership receipt, service registration, and uninstall path must be validated together.

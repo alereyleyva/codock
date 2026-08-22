@@ -1,6 +1,6 @@
 # Release Acceptance
 
-**Assessment date**: 2026-08-21
+**Assessment date**: 2026-08-22
 
 **Release outcome**: BLOCKED
 
@@ -106,7 +106,7 @@ The checklist is complete even though release approval is blocked.
 ### SC-011: BLOCKED
 
 - Automated evidence: The relevant suites exist, but cross-compilation and per-platform tests do not establish host support. [T148 remains open](tasks.md#phase-8-user-story-6---adopt-codock-without-surrendering-project-control-priority-p6).
-- Host evidence: [The release matrix](../../docs/release-support.md#validation-status) has partial macOS arm64 and Ubuntu 24.04 arm64 rows but no supported rows. [Runtime validation](runtime-validation.md#release-matrix) includes complete source-development data paths on those two hosts; Docker Desktop, rootless Docker, release packages, and the other Linux rows remain untested.
+- Host evidence: [The release matrix](../../docs/release-support.md#validation-status) has partial macOS arm64 and Ubuntu 24.04 arm64 rows but no supported rows. [Runtime validation](runtime-validation.md#2026-08-22-release-package-validation) records a complete Debian package install, setup, data-plane, Codock uninstall, and package-removal lifecycle on Ubuntu 24.04 arm64. Docker Desktop, rootless Docker, signed macOS packages, package-installed recovery counts, and the other Linux rows remain untested.
 - Human evidence: Not required by SC-011.
 - Decision: `BLOCKED` until SC-001 through SC-005, SC-009 through SC-010, and User Story 6 scenarios 1-13 pass on every matrix combination selected for the release.
 
@@ -120,5 +120,5 @@ The checklist is complete even though release approval is blocked.
 ## Release Gates
 
 Release approval remains blocked by signed package validation, installed-path recovery trials, external-peer positive-control testing, the complete release-target matrix, the complete SC-010 data-preservation protocol, and participant protocols.
-The source dependency scan passed with zero reachable vulnerabilities on 2026-08-21; package signing and artifact scanning remain open.
+The source dependency scan passed with zero reachable vulnerabilities on 2026-08-22; credentialed package signing and artifact scanning remain open.
 These gaps agree with the [runtime remaining gates](runtime-validation.md#remaining-gates), the open validation tasks in [`tasks.md`](tasks.md), and the [release support matrix](../../docs/release-support.md#validation-status).
