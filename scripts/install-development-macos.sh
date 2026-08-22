@@ -72,7 +72,7 @@ trap 'exit 1' HUP INT TERM
 umask 077
 
 APP_PACKAGE=github.com/alereyleyva/codock/internal/app
-HELPER_PACKAGE=github.com/alereyleyva/codock/cmd/codock-host-helper
+HELPER_PACKAGE=main
 APP_LDFLAGS="-X $APP_PACKAGE.installMode=source-development -X $APP_PACKAGE.version=$VERSION -X $APP_PACKAGE.commit=$COMMIT -X $APP_PACKAGE.buildDate=$BUILD_DATE"
 HELPER_LDFLAGS="-X $HELPER_PACKAGE.installMode=source-development -X $HELPER_PACKAGE.version=$VERSION -X $HELPER_PACKAGE.commit=$COMMIT -X $HELPER_PACKAGE.buildDate=$BUILD_DATE"
 
