@@ -154,8 +154,41 @@ If uninstall is interrupted, run the same command again.
 If it reports a modified or ambiguous artifact, review the exact resource and remediation it prints.
 Do not delete a whole hosts file, state directory, or Docker volume to clear one residual item.
 
-After `codock uninstall` reports completion, remove the installed package with the platform package manager when a validated package provides those instructions.
-No validated package removal command is published yet.
+After `codock uninstall` reports completion, remove the package payload.
+
+On Ubuntu or Debian:
+
+```bash
+sudo apt remove codock
+sudo rm -f /etc/apt/sources.list.d/codock.list
+sudo rm -f /usr/share/keyrings/codock-archive-keyring.gpg
+sudo apt update
+```
+
+The source and keyring paths above will become final when the repository is published.
+APT refuses removal while Codock enrollment or runtime receipts remain.
+Use `sudo apt purge codock` only when you also want APT to remove empty package state directories.
+If the installed helper cannot complete uninstall, reinstall the same package and retry.
+When the repository retains an earlier package, APT can also downgrade without removing receipts:
+
+```bash
+sudo apt install --reinstall codock
+sudo apt install --allow-downgrades codock=<known-good-version>
+codock uninstall
+```
+
+Do not delete the receipts to bypass the package guard.
+
+On macOS:
+
+```bash
+sudo /usr/local/libexec/codock-uninstall-package
+```
+
+The macOS removal command refuses to continue while helper receipts or its socket remain.
+It also refuses modified payloads; reinstall the same package before retrying.
+If `/usr/local/bin/codock` was repurposed, move that file or link aside first.
+After verification it removes only the fixed package paths.
 
 To run preserved data without Codock, use the original Compose files and the recorded project name:
 

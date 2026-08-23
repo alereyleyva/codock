@@ -18,6 +18,13 @@ Daily project commands run as the current user.
 The runtime helper validates its root-owned enrollment and runtime directories before opening its fixed Unix socket.
 The socket is owned by the enrolled user with mode `0600`, while clients require a root-owned non-writable parent and authenticate the root server peer where the platform exposes credentials.
 
+On macOS, setup checks the helper's Developer ID requirement, Team ID, Installer receipts, version, owner, and mode.
+On Linux, APT verifies signed repository metadata during installation; setup then checks `dpkg` ownership, package status, version, owner, and mode for the installed helper and systemd unit.
+The embedded APT fingerprint identifies the intended release authority but is not proof of package provenance by itself.
+Install Linux releases only through the documented `signed-by` APT source.
+The systemd unit uses a read-only filesystem sandbox except for Codock state, runtime state, and `/etc`, where atomic hosts-file replacement needs a sibling temporary file.
+Its capability set is limited to assigning the enrolled user to the helper socket and binding low ports.
+
 ## Network exposure
 
 Managed Docker publications bind to loopback.
@@ -77,6 +84,9 @@ Never treat ownership checks as a backup.
 `codock uninstall` preserves project source, bind mounts, external volumes, and retained project volumes.
 It removes a host artifact only when its receipt and current contents prove ownership.
 Modified or ambiguous files remain and are reported for manual review.
+
+Release uninstall leaves package-owned binaries, plist or systemd units, and application files intact.
+Installer or APT removes those files afterward.
 
 Run the command before removing package files so the trusted helper and receipts are still available.
 See [uninstall Codock](troubleshooting.md#uninstall-codock).

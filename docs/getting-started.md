@@ -1,7 +1,7 @@
 # Getting started
 
 This guide assumes Codock was installed from a supported package and `codock setup` completed.
-Packages are still pending, as recorded in [release support](release-support.md).
+No package is published yet; current status is recorded in [release support](release-support.md).
 
 ## Prepare a Compose project
 

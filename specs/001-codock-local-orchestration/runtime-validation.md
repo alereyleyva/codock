@@ -868,6 +868,26 @@ The VM ended with Docker active, no Codock package, no Codock services, and no v
 The release workflow now builds both package formats and fails closed on macOS unless signing and notarization credentials are present.
 The workflow passed `actionlint`, but its credentialed macOS path has not executed.
 
+## 2026-08-23 Package Hardening Validation
+
+**Host**: macOS 26.5.2 arm64 with Docker 29.4.0
+
+| Validation | Result | Evidence |
+|---|---|---|
+| macOS payload assembly | PASS | Unsigned architecture-specific `.pkg` files for `amd64` and `arm64` passed payload, license, uninstaller, architecture, and checksum inspection |
+| Debian payload assembly | PASS | `amd64` and `arm64` packages passed `dpkg-deb` metadata and payload inspection in a clean Go 1.26 Debian builder |
+| Signed APT metadata | PASS WITH EPHEMERAL KEY | `stable/main` indexes, by-hash files, `Valid-Until`, `InRelease`, and `Release.gpg` passed `gpgv` verification |
+| APT install and removal | PASS IN ARM64 CONTAINERS | Ubuntu 24.04 and Debian 13 installed from the signed local repository, verified package paths and state, then removed and purged the package |
+| Removal refusal | PASS | APT refused to remove an installed package while an enrollment receipt remained and succeeded after the synthetic receipt was removed |
+| Hardened systemd lifecycle | PASS IN UBUNTU ARM64 CONTAINER | The package enrolled the helper, reconciled a regular `/etc/hosts`, validated the loopback route, survived an enrolled package reinstall, completed Codock uninstall, retained package-owned files until APT removal, then removed and purged cleanly |
+| Go and workflow checks | PASS | Full tests, race tests, vet, shell syntax, YAML parsing, `actionlint`, and contract tests passed |
+
+The systemd test used a privileged Ubuntu 24.04 container with systemd as PID 1.
+Docker bind-mounts `/etc/hosts`, so the test unmounted that special file and restored it as a regular container file before reconciliation.
+This proves the systemd sandbox and package lifecycle in that container; it is not physical-host or network-isolation evidence.
+The APT signing key was generated only for this test.
+No production key, signed macOS installer, notarization service, package upgrade from an earlier release, or hosted repository was exercised.
+
 ## Conclusions
 
 The core Docker publication path is valid on macOS arm64 with OrbStack:

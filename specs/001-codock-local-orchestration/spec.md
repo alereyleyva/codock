@@ -438,10 +438,10 @@ The following are outside this release:
   It is `failed` when no requested endpoint is usable.
   Requested services are all services selected by the effective Compose
   configuration for the current `up` operation.
-- Supported release targets are the current and previous major macOS releases
-  on vendor-supported Apple Silicon and Intel hardware, plus vendor-supported
-  Ubuntu LTS, Debian stable, Fedora current and previous, and current Arch Linux
-  on amd64 and arm64.
+- The first supported release targets macOS 15 and 26, Ubuntu 24.04 LTS, and
+  Debian 13 on vendor-supported amd64 and arm64 hardware.
+  Fedora, Arch Linux, RPM, and Homebrew packaging are deferred until this
+  smaller matrix passes the complete release contract.
   Supported Docker installations must still receive upstream security support
   and provide Docker Engine 28 or newer and Docker Compose 2.24.4 or newer.
   Release documentation lists the exact versions validated for each release.
