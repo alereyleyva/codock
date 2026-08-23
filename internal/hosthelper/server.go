@@ -80,6 +80,7 @@ func NewServer(options ServerOptions) (*Server, error) {
 	server.loopback = loopbackManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store, adapter: newLoopbackAdapter(runner)}
 	server.listeners = listenerManager{installationID: options.InstallationID, loopbackCIDR: options.LoopbackCIDR, store: store}
 	server.uninstall = UninstallOptions{
+		InstallMode: options.InstallMode,
 		ReceiptPath: options.ReceiptPath, EnrollmentReceiptPath: filepath.Join(filepath.Dir(options.ReceiptPath), EnrollmentReceiptFilename), HostsPath: options.HostsPath,
 		InstallationID: options.InstallationID, AuthorizedUID: options.AuthorizedUID, LoopbackCIDR: options.LoopbackCIDR,
 		CloseListener: func(context.Context, string) error { return nil },

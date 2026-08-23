@@ -195,6 +195,28 @@ func TestFinalizeFixedRuntimePreservesNonemptyParents(t *testing.T) {
 	}
 }
 
+func TestFinalizeReleaseRuntimeLeavesPackageOwnedStateParent(t *testing.T) {
+	root := t.TempDir()
+	profile, paths, err := LoadRuntimeProfile(RuntimeProfileOptions{GOOS: "linux", InstallMode: InstallModeRelease, FilesystemRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := finalizeFixedRuntime(profile, paths, func(string, ...string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths.StateParent); err != nil {
+		t.Fatalf("package-owned state parent was removed: %v", err)
+	}
+	if _, err := os.Stat(paths.RuntimeParent); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("runtime parent remains: %v", err)
+	}
+}
+
 func TestServeRuntimeRemovesOnlySafeStaleSocketAndShutsDown(t *testing.T) {
 	profile, paths := runtimeFixture(t, InstallModeSourceDevelopment)
 	writeRuntimeEnrollment(t, paths, os.Getuid())

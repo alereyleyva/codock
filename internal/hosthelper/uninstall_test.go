@@ -204,6 +204,41 @@ func TestUninstallRemovesOnlyReceiptVerifiedArtifactsAndReceiptLast(t *testing.T
 	}
 }
 
+func TestReleaseUninstallLeavesPackageOwnedArtifacts(t *testing.T) {
+	root := t.TempDir()
+	hostsPath := filepath.Join(root, "hosts")
+	receiptPath := filepath.Join(root, "receipts.json")
+	enrollmentPath := filepath.Join(root, EnrollmentReceiptFilename)
+	servicePath := filepath.Join(root, "helper.service")
+	installationID := "installation-1"
+	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	service := []byte("package-owned service\n")
+	if err := os.WriteFile(servicePath, service, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeUninstallReceipt(t, receiptPath, receiptState{
+		InstallationID: installationID, AuthorizedUID: os.Geteuid(), LoopbackCIDR: "127.80.0.0/16",
+		ServiceArtifacts: []artifactReceipt{{Path: servicePath, ContentDigest: digestBytes(service)}},
+	})
+	writeEnrollmentForUninstall(t, enrollmentPath, installationID)
+	result, err := Uninstall(context.Background(), UninstallOptions{
+		InstallMode: InstallModeRelease,
+		ReceiptPath: receiptPath, EnrollmentReceiptPath: enrollmentPath, HostsPath: hostsPath,
+		InstallationID: installationID, AuthorizedUID: os.Geteuid(), LoopbackCIDR: netip.MustParsePrefix("127.80.0.0/16"), Generation: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != UninstallStatusRemoved || !result.ReceiptRemoved {
+		t.Fatalf("result = %#v", result)
+	}
+	if contents, err := os.ReadFile(servicePath); err != nil || !reflect.DeepEqual(contents, service) {
+		t.Fatalf("package artifact = %q, error = %v", contents, err)
+	}
+}
+
 func TestUninstallMakesPartialProgressAndRetainsReceiptForConflicts(t *testing.T) {
 	root := t.TempDir()
 	hostsPath := filepath.Join(root, "hosts")

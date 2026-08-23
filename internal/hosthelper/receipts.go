@@ -20,13 +20,14 @@ type receiptStore struct {
 }
 
 type receiptState struct {
-	InstallationID   string            `json:"installation_id"`
-	AuthorizedUID    int               `json:"authorized_uid"`
-	LoopbackCIDR     string            `json:"loopback_cidr"`
-	Hosts            *hostsReceipt     `json:"hosts,omitempty"`
-	Loopback         *loopbackReceipt  `json:"loopback,omitempty"`
-	Listeners        []string          `json:"listeners,omitempty"`
-	ServiceArtifacts []artifactReceipt `json:"service_artifacts,omitempty"`
+	InstallationID   string               `json:"installation_id"`
+	AuthorizedUID    int                  `json:"authorized_uid"`
+	LoopbackCIDR     string               `json:"loopback_cidr"`
+	Hosts            *hostsReceipt        `json:"hosts,omitempty"`
+	PendingHosts     *pendingHostsReceipt `json:"pending_hosts,omitempty"`
+	Loopback         *loopbackReceipt     `json:"loopback,omitempty"`
+	Listeners        []string             `json:"listeners,omitempty"`
+	ServiceArtifacts []artifactReceipt    `json:"service_artifacts,omitempty"`
 }
 
 type artifactReceipt struct {
@@ -41,6 +42,11 @@ type hostsReceipt struct {
 	BlockDigest   string       `json:"block_digest"`
 	ContentDigest string       `json:"content_digest"`
 	Records       []HostRecord `json:"records"`
+}
+
+type pendingHostsReceipt struct {
+	PreviousContentDigest string       `json:"previous_content_digest"`
+	Next                  hostsReceipt `json:"next"`
 }
 
 type loopbackReceipt struct {
@@ -93,17 +99,16 @@ func openReceiptStore(path, installationID string, authorizedUID int, loopbackCI
 
 func validateReceiptState(state receiptState, loopbackCIDR netip.Prefix) error {
 	if state.Hosts != nil {
-		if state.Hosts.ReceiptID == "" || state.Hosts.Generation < 0 || !strings.HasPrefix(state.Hosts.DesiredDigest, "sha256:") || !strings.HasPrefix(state.Hosts.BlockDigest, "sha256:") || !strings.HasPrefix(state.Hosts.ContentDigest, "sha256:") {
-			return errors.New("hosts receipt is incomplete")
-		}
-		request := HostsRequest{InstallationID: state.InstallationID, Generation: state.Hosts.Generation, Records: state.Hosts.Records}
-		records, err := validateHostsRequest(request, state.InstallationID, loopbackCIDR)
-		if err != nil {
+		if err := validateHostsReceipt(state.InstallationID, state.Hosts, loopbackCIDR); err != nil {
 			return err
 		}
-		digest, err := digestJSON(records)
-		if err != nil || digest != state.Hosts.DesiredDigest {
-			return errors.New("hosts receipt digest does not match its records")
+	}
+	if state.PendingHosts != nil {
+		if !strings.HasPrefix(state.PendingHosts.PreviousContentDigest, "sha256:") {
+			return errors.New("pending hosts receipt is incomplete")
+		}
+		if err := validateHostsReceipt(state.InstallationID, &state.PendingHosts.Next, loopbackCIDR); err != nil {
+			return fmt.Errorf("validate pending hosts receipt: %w", err)
 		}
 	}
 	if state.Loopback != nil {
@@ -139,6 +144,22 @@ func validateReceiptState(state receiptState, loopbackCIDR netip.Prefix) error {
 			return errors.New("service artifact receipt is duplicated")
 		}
 		seenArtifacts[artifact.Path] = struct{}{}
+	}
+	return nil
+}
+
+func validateHostsReceipt(installationID string, receipt *hostsReceipt, loopbackCIDR netip.Prefix) error {
+	if receipt.ReceiptID == "" || receipt.Generation < 0 || !strings.HasPrefix(receipt.DesiredDigest, "sha256:") || !strings.HasPrefix(receipt.BlockDigest, "sha256:") || !strings.HasPrefix(receipt.ContentDigest, "sha256:") {
+		return errors.New("hosts receipt is incomplete")
+	}
+	request := HostsRequest{InstallationID: installationID, Generation: receipt.Generation, Records: receipt.Records}
+	records, err := validateHostsRequest(request, installationID, loopbackCIDR)
+	if err != nil {
+		return err
+	}
+	digest, err := digestJSON(records)
+	if err != nil || digest != receipt.DesiredDigest {
+		return errors.New("hosts receipt digest does not match its records")
 	}
 	return nil
 }

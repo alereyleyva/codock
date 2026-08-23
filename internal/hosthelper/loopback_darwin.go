@@ -26,8 +26,12 @@ func (adapter *darwinLoopbackAdapter) Reconcile(ctx context.Context, previous, d
 		if address == "127.0.0.1" || slices.Contains(desired, address) {
 			continue
 		}
-		if _, exists := observed[address]; !exists {
+		mask, exists := observed[address]
+		if !exists {
 			continue
+		}
+		if mask != "0xffffffff" {
+			return false, fmt.Errorf("receipt-backed loopback alias %s was modified outside Codock", address)
 		}
 		if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "-alias"); err != nil {
 			return false, fmt.Errorf("remove loopback alias %s: %w: %s", address, err, output)
@@ -39,14 +43,14 @@ func (adapter *darwinLoopbackAdapter) Reconcile(ctx context.Context, previous, d
 			continue
 		}
 		mask, exists := observed[address]
-		if exists && mask == "0xffffffff" {
-			continue
-		}
 		if exists {
-			if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "-alias"); err != nil {
-				return false, fmt.Errorf("replace loopback alias %s: %w: %s", address, err, output)
+			if !slices.Contains(previous, address) {
+				return false, fmt.Errorf("loopback alias %s already exists without a Codock ownership receipt", address)
 			}
-			changed = true
+			if mask != "0xffffffff" {
+				return false, fmt.Errorf("receipt-backed loopback alias %s was modified outside Codock", address)
+			}
+			continue
 		}
 		if output, err := adapter.runner.Run(ctx, "/sbin/ifconfig", "lo0", "inet", address, "netmask", "255.255.255.255", "alias"); err != nil {
 			return false, fmt.Errorf("add loopback alias %s: %w: %s", address, err, output)

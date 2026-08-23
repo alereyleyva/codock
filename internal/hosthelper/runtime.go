@@ -382,7 +382,11 @@ func finalizeFixedRuntime(profile RuntimeProfile, paths RuntimePaths, startComma
 		return errors.New("host-helper final cleanup paths do not match the fixed profile")
 	}
 	var cleanupErrors []error
-	for _, path := range []string{paths.StateParent, paths.RuntimeParent} {
+	parents := []string{paths.RuntimeParent}
+	if profile.InstallMode != InstallModeRelease {
+		parents = append(parents, paths.StateParent)
+	}
+	for _, path := range parents {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove empty host-helper runtime parent %s: %w", path, err))
 		}

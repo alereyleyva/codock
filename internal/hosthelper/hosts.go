@@ -39,15 +39,6 @@ func (manager *hostsManager) reconcile(request HostsRequest) (ReconcileResponse,
 	if err != nil {
 		return ReconcileResponse{}, err
 	}
-	previous := manager.store.state.Hosts
-	if previous != nil {
-		if request.Generation < previous.Generation {
-			return ReconcileResponse{}, staleGenerationProblem("hosts")
-		}
-		if request.Generation == previous.Generation && desiredDigest != previous.DesiredDigest {
-			return ReconcileResponse{}, generationConflictProblem("hosts")
-		}
-	}
 
 	original, metadata, err := readHostsFile(manager.path)
 	if err != nil {
@@ -56,6 +47,18 @@ func (manager *hostsManager) reconcile(request HostsRequest) (ReconcileResponse,
 	parsed, err := splitManagedHosts(original, manager.installationID)
 	if err != nil {
 		return ReconcileResponse{}, domain.WrapProblem(err, ErrorCodeHostsMalformed, "The managed hosts markers are malformed.", manager.path, "Repair the Codock marker block before retrying.", nil)
+	}
+	if err := recoverPendingHosts(manager.store, original, parsed); err != nil {
+		return ReconcileResponse{}, err
+	}
+	previous := manager.store.state.Hosts
+	if previous != nil {
+		if request.Generation < previous.Generation {
+			return ReconcileResponse{}, staleGenerationProblem("hosts")
+		}
+		if request.Generation == previous.Generation && desiredDigest != previous.DesiredDigest {
+			return ReconcileResponse{}, generationConflictProblem("hosts")
+		}
 	}
 	if previous != nil {
 		if !parsed.found || digestBytes(parsed.block) != previous.BlockDigest {
@@ -85,18 +88,50 @@ func (manager *hostsManager) reconcile(request HostsRequest) (ReconcileResponse,
 		}
 		return ReconcileResponse{ReceiptID: receiptID, Generation: request.Generation, Changed: false, ContentDigest: contentDigest}, nil
 	}
-	if err := replaceHostsFile(manager.path, original, content, metadata); err != nil {
-		return ReconcileResponse{}, err
-	}
 	receiptID, err := receiptIDForUpdate(previousReceiptID(previous))
 	if err != nil {
 		return ReconcileResponse{}, err
 	}
-	manager.store.state.Hosts = &hostsReceipt{ReceiptID: receiptID, Generation: request.Generation, DesiredDigest: desiredDigest, BlockDigest: digestBytes(block), ContentDigest: contentDigest, Records: records}
+	next := hostsReceipt{ReceiptID: receiptID, Generation: request.Generation, DesiredDigest: desiredDigest, BlockDigest: digestBytes(block), ContentDigest: contentDigest, Records: records}
+	pending := &pendingHostsReceipt{PreviousContentDigest: digestBytes(original), Next: next}
+	manager.store.state.PendingHosts = pending
 	if err := manager.store.save(); err != nil {
+		manager.store.state.PendingHosts = nil
+		return ReconcileResponse{}, err
+	}
+	if err := replaceHostsFile(manager.path, original, content, metadata); err != nil {
+		return ReconcileResponse{}, err
+	}
+	manager.store.state.Hosts = &next
+	manager.store.state.PendingHosts = nil
+	if err := manager.store.save(); err != nil {
+		manager.store.state.Hosts = previous
+		manager.store.state.PendingHosts = pending
 		return ReconcileResponse{}, err
 	}
 	return ReconcileResponse{ReceiptID: receiptID, Generation: request.Generation, Changed: true, ContentDigest: contentDigest}, nil
+}
+
+func recoverPendingHosts(store *receiptStore, content []byte, parsed managedHostsContent) error {
+	pending := store.state.PendingHosts
+	if pending == nil {
+		return nil
+	}
+	contentDigest := digestBytes(content)
+	switch contentDigest {
+	case pending.PreviousContentDigest:
+		store.state.PendingHosts = nil
+		return store.save()
+	case pending.Next.ContentDigest:
+		if !parsed.found || digestBytes(parsed.block) != pending.Next.BlockDigest {
+			return domain.NewProblem(domain.ErrorCodeOwnershipConflict, "The pending Codock hosts replacement does not match its receipt.", "hosts", "Review the Codock hosts block and receipt before retrying.", nil)
+		}
+		store.state.Hosts = &pending.Next
+		store.state.PendingHosts = nil
+		return store.save()
+	default:
+		return domain.NewProblem(domain.ErrorCodeOwnershipConflict, "The hosts file changed during interrupted Codock recovery.", "hosts", "Review the Codock hosts block and restore either the pre-change or receipt-matched content.", nil)
+	}
 }
 
 func readHostsFile(path string) ([]byte, syscall.Stat_t, error) {
@@ -176,7 +211,7 @@ func markerLineIndex(content, marker []byte) int {
 func rejectExternalHostConflicts(content managedHostsContent, records []HostRecord) error {
 	desired := make(map[string]struct{}, len(records))
 	for _, record := range records {
-		desired[record.Hostname] = struct{}{}
+		desired[strings.ToLower(record.Hostname)] = struct{}{}
 	}
 	external := append(slices.Clone(content.before), content.after...)
 	for _, line := range strings.Split(string(external), "\n") {
@@ -186,7 +221,7 @@ func rejectExternalHostConflicts(content managedHostsContent, records []HostReco
 			continue
 		}
 		for _, hostname := range fields[1:] {
-			if _, conflict := desired[hostname]; conflict {
+			if _, conflict := desired[strings.ToLower(hostname)]; conflict {
 				return domain.NewProblem(ErrorCodeHostsExternalConflict, hostname+" already has a non-Codock hosts entry.", hostname, "Remove or change the external mapping, then retry.", nil)
 			}
 		}
@@ -233,7 +268,7 @@ func joinManagedHosts(content managedHostsContent, block []byte) []byte {
 	return append(result, block...)
 }
 
-func replaceHostsFile(path string, original, replacement []byte, metadata syscall.Stat_t) error {
+func replaceHostsFile(path string, original, replacement []byte, _ syscall.Stat_t) error {
 	directory := filepath.Dir(path)
 	temporary, err := os.CreateTemp(directory, ".codock-hosts-")
 	if err != nil {
@@ -241,16 +276,18 @@ func replaceHostsFile(path string, original, replacement []byte, metadata syscal
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
-	mode := os.FileMode(metadata.Mode) & os.ModePerm
-	if err := temporary.Chmod(mode); err != nil {
-		_ = temporary.Close()
+	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if os.Geteuid() == 0 {
-		if err := temporary.Chown(int(metadata.Uid), int(metadata.Gid)); err != nil {
-			_ = temporary.Close()
-			return err
-		}
+	if err := os.Remove(temporaryPath); err != nil {
+		return err
+	}
+	if err := cloneHostsFile(path, temporaryPath); err != nil {
+		return err
+	}
+	temporary, err = openHostsReplacementNoFollow(temporaryPath)
+	if err != nil {
+		return err
 	}
 	if _, err := temporary.Write(replacement); err != nil {
 		_ = temporary.Close()
@@ -274,6 +311,14 @@ func replaceHostsFile(path string, original, replacement []byte, metadata syscal
 		return err
 	}
 	return syncDirectory(directory)
+}
+
+func openHostsReplacementNoFollow(path string) (*os.File, error) {
+	descriptor, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_TRUNC|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open hosts replacement without following links: %w", err)
+	}
+	return os.NewFile(uintptr(descriptor), path), nil
 }
 
 func receiptIDForUpdate(previousID string) (string, error) {

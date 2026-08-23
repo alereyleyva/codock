@@ -24,6 +24,7 @@ type UninstallConflict struct {
 }
 
 type UninstallOptions struct {
+	InstallMode           InstallMode
 	ReceiptPath           string
 	EnrollmentReceiptPath string
 	HostsPath             string
@@ -60,6 +61,19 @@ func Uninstall(ctx context.Context, options UninstallOptions) (UninstallResult, 
 	store, err := openReceiptStore(options.ReceiptPath, options.InstallationID, options.AuthorizedUID, options.LoopbackCIDR)
 	if err != nil {
 		return result, err
+	}
+	if store.state.PendingHosts != nil {
+		content, _, err := readHostsFile(options.HostsPath)
+		if err != nil {
+			return result, err
+		}
+		parsed, err := splitManagedHosts(content, options.InstallationID)
+		if err != nil {
+			return result, err
+		}
+		if err := recoverPendingHosts(store, content, parsed); err != nil {
+			return result, err
+		}
 	}
 	if options.Generation < receiptGeneration(store.state) {
 		return result, staleGenerationProblem("uninstall")
@@ -113,25 +127,32 @@ func Uninstall(ctx context.Context, options UninstallOptions) (UninstallResult, 
 		}
 	}
 
-	remainingArtifacts := make([]artifactReceipt, 0, len(store.state.ServiceArtifacts))
-	for _, artifact := range store.state.ServiceArtifacts {
-		removed, conflict, err := uninstallServiceArtifact(artifact)
-		if err != nil {
-			return result, err
-		}
-		if conflict != nil {
-			result.Conflicts = append(result.Conflicts, *conflict)
-			remainingArtifacts = append(remainingArtifacts, artifact)
-			continue
-		}
-		if removed {
-			result.Removed = append(result.Removed, artifact.Path)
-		}
-	}
-	if len(remainingArtifacts) != len(store.state.ServiceArtifacts) {
-		store.state.ServiceArtifacts = remainingArtifacts
+	if options.InstallMode == InstallModeRelease {
+		store.state.ServiceArtifacts = nil
 		if err := store.save(); err != nil {
 			return result, err
+		}
+	} else {
+		remainingArtifacts := make([]artifactReceipt, 0, len(store.state.ServiceArtifacts))
+		for _, artifact := range store.state.ServiceArtifacts {
+			removed, conflict, err := uninstallServiceArtifact(artifact)
+			if err != nil {
+				return result, err
+			}
+			if conflict != nil {
+				result.Conflicts = append(result.Conflicts, *conflict)
+				remainingArtifacts = append(remainingArtifacts, artifact)
+				continue
+			}
+			if removed {
+				result.Removed = append(result.Removed, artifact.Path)
+			}
+		}
+		if len(remainingArtifacts) != len(store.state.ServiceArtifacts) {
+			store.state.ServiceArtifacts = remainingArtifacts
+			if err := store.save(); err != nil {
+				return result, err
+			}
 		}
 	}
 
