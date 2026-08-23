@@ -67,9 +67,12 @@ case "$ARCH" in
 esac
 [ "$(uname -s)" = "Linux" ] || fail 'Linux is required'
 
-for tool in git go install mktemp rm mkdir chmod touch date find du cut dpkg-deb sha256sum; do
+for tool in git go install mktemp rm mkdir chmod touch date find du cut grep dpkg-deb sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
 done
+
+RELEASE_AUTHORITY=${CODOCK_APT_SIGNING_KEY_FINGERPRINT-}
+printf '%s' "$RELEASE_AUTHORITY" | grep -Eq '^[A-F0-9]{40}$' || fail 'CODOCK_APT_SIGNING_KEY_FINGERPRINT must be a 40-character uppercase fingerprint'
 
 SCRIPT_DIRECTORY=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || fail 'cannot resolve script directory'
 REPOSITORY=$(git -C "$SCRIPT_DIRECTORY" rev-parse --show-toplevel 2>/dev/null) || fail 'script is not inside a Git repository'
@@ -99,7 +102,7 @@ install -d -m 0755 "$ROOT/usr/bin" "$ROOT/usr/libexec" "$ROOT/usr/lib/systemd/sy
 
 APP_PACKAGE=github.com/alereyleyva/codock/internal/app
 HELPER_PACKAGE=main
-APP_LDFLAGS="-X $APP_PACKAGE.installMode=release -X $APP_PACKAGE.version=$VERSION -X $APP_PACKAGE.commit=$COMMIT -X $APP_PACKAGE.buildDate=$BUILD_DATE"
+APP_LDFLAGS="-X $APP_PACKAGE.installMode=release -X $APP_PACKAGE.version=$VERSION -X $APP_PACKAGE.commit=$COMMIT -X $APP_PACKAGE.buildDate=$BUILD_DATE -X $APP_PACKAGE.releaseAuthority=$RELEASE_AUTHORITY"
 HELPER_LDFLAGS="-X $HELPER_PACKAGE.installMode=release -X $HELPER_PACKAGE.version=$VERSION -X $HELPER_PACKAGE.commit=$COMMIT -X $HELPER_PACKAGE.buildDate=$BUILD_DATE"
 (
   cd "$REPOSITORY"

@@ -386,15 +386,41 @@ func defaultEnrollmentOptionsForMode(output io.Writer, mode InstallMode) (Enroll
 }
 
 func activateFixedService(profile RuntimeProfile, paths RuntimePaths) error {
-	var command *exec.Cmd
-	if profile.GOOS == "darwin" {
-		command = exec.Command("/bin/launchctl", "kickstart", "-k", "system/"+profile.Namespace)
-	} else {
-		command = exec.Command("/usr/bin/systemctl", "enable", "--now", filepath.Base(paths.ServicePath))
+	return activateFixedServiceWithRunner(profile, paths, func(name string, arguments ...string) ([]byte, error) {
+		return exec.Command(name, arguments...).CombinedOutput()
+	})
+}
+
+func activateFixedServiceWithRunner(profile RuntimeProfile, paths RuntimePaths, run func(string, ...string) ([]byte, error)) error {
+	if run == nil {
+		return errors.New("fixed host-helper service runner is unavailable")
 	}
-	output, err := command.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+	if profile.GOOS == "darwin" {
+		target := "system/" + profile.Namespace
+		if _, err := run("/bin/launchctl", "print", target); err != nil {
+			if output, err := run("/bin/launchctl", "bootstrap", "system", paths.ServicePath); err != nil {
+				return fixedServiceCommandError("bootstrap fixed host-helper service", output, err)
+			}
+		}
+		if output, err := run("/bin/launchctl", "kickstart", "-k", target); err != nil {
+			return fixedServiceCommandError("start fixed host-helper service", output, err)
+		}
+		return nil
+	}
+	service := filepath.Base(paths.ServicePath)
+	if output, err := run("/usr/bin/systemctl", "enable", service); err != nil {
+		return fixedServiceCommandError("enable fixed host-helper service", output, err)
+	}
+	if output, err := run("/usr/bin/systemctl", "restart", service); err != nil {
+		return fixedServiceCommandError("restart fixed host-helper service", output, err)
 	}
 	return nil
+}
+
+func fixedServiceCommandError(action string, output []byte, err error) error {
+	detail := strings.TrimSpace(string(output))
+	if detail == "" {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	return fmt.Errorf("%s: %w: %s", action, err, detail)
 }

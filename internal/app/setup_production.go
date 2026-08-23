@@ -25,6 +25,8 @@ type runtimeStatus interface {
 	IsActive() bool
 }
 
+var errUntrustedInstalledPackage = errors.New("installed Codock package is untrusted")
+
 type productionSetupOptions struct {
 	InstallMode        hosthelper.InstallMode
 	GOOS               string
@@ -36,6 +38,7 @@ type productionSetupOptions struct {
 	Runtime            runtimeActivator
 	VerifyDocker       func(context.Context) error
 	VerifyCompose      func(context.Context) error
+	VerifyPackage      func(context.Context) error
 	VerifyHelper       func(context.Context) error
 	InspectUserService func(context.Context) error
 }
@@ -49,6 +52,15 @@ func newProductionSetupReconciler(options productionSetupOptions) (*reconcile.Se
 	}
 	if options.Runtime == nil || options.InstallationID == "" || options.AuthorizedUID < 0 || options.LoopbackCIDR == "" {
 		return nil, errors.New("production setup runtime identity is incomplete")
+	}
+	if options.VerifyPackage == nil {
+		if options.InstallMode == hosthelper.InstallModeRelease {
+			options.VerifyPackage = func(ctx context.Context) error {
+				return verifyCurrentReleasePackage(ctx, options.FilesystemRoot)
+			}
+		} else {
+			options.VerifyPackage = func(context.Context) error { return nil }
+		}
 	}
 	_, helperPaths, err := hosthelper.LoadRuntimeProfile(hosthelper.RuntimeProfileOptions{
 		GOOS: options.GOOS, InstallMode: options.InstallMode, FilesystemRoot: options.FilesystemRoot,
@@ -105,7 +117,7 @@ func newProductionSetupReconciler(options productionSetupOptions) (*reconcile.Se
 	capabilities := &productionSetupCapabilities{goos: options.GOOS, docker: options.VerifyDocker, compose: options.VerifyCompose}
 	paths := &productionPrivatePaths{paths: options.Paths, uid: options.AuthorizedUID}
 	helper := &productionHelperEnrollment{
-		runtime: options.Runtime, verify: options.VerifyHelper,
+		runtime: options.Runtime, verifyPackage: options.VerifyPackage, verify: options.VerifyHelper,
 		startupTimeout: 5 * time.Second, retryInterval: 50 * time.Millisecond,
 		elevation: reconcile.ElevationRequest{Executable: helperPaths.HelperPath, Arguments: []string{
 			"enroll", "--installation", options.InstallationID, "--uid", strconv.Itoa(options.AuthorizedUID), "--loopback-cidr", options.LoopbackCIDR,
@@ -116,6 +128,14 @@ func newProductionSetupReconciler(options productionSetupOptions) (*reconcile.Se
 	return reconcile.NewSetupReconciler(reconcile.SetupOptions{
 		Capabilities: capabilities, Paths: paths, Helper: helper, Service: service, Shared: shared,
 	})
+}
+
+func verifyCurrentReleasePackage(ctx context.Context, filesystemRoot string) error {
+	_, err := hosthelper.VerifyInstalledPackage(ctx, hosthelper.PackageTrustOptions{
+		FilesystemRoot: filesystemRoot, ExpectedVersion: CurrentBuildInfo().Version,
+		ExpectedAuthority: CurrentReleaseAuthority(), RequiredOwnerUID: 0,
+	})
+	return err
 }
 
 type productionSetupCapabilities struct {
@@ -175,6 +195,7 @@ func (adapter *productionPrivatePaths) ready() bool {
 
 type productionHelperEnrollment struct {
 	runtime        runtimeActivator
+	verifyPackage  func(context.Context) error
 	verify         func(context.Context) error
 	elevation      reconcile.ElevationRequest
 	startupTimeout time.Duration
@@ -182,6 +203,9 @@ type productionHelperEnrollment struct {
 }
 
 func (adapter *productionHelperEnrollment) Preview(ctx context.Context) ([]reconcile.SetupChange, error) {
+	if err := adapter.verifyInstalledPackage(ctx); err != nil {
+		return nil, err
+	}
 	if status, ok := adapter.runtime.(runtimeStatus); ok && status.IsActive() {
 		return []reconcile.SetupChange{{Name: "host_helper", Description: "Verify and activate the enrolled host helper", Status: reconcile.SetupChangeUnchanged}}, nil
 	}
@@ -194,6 +218,9 @@ func (adapter *productionHelperEnrollment) Preview(ctx context.Context) ([]recon
 }
 
 func (adapter *productionHelperEnrollment) Apply(ctx context.Context) ([]reconcile.SetupChange, error) {
+	if err := adapter.verifyInstalledPackage(ctx); err != nil {
+		return nil, err
+	}
 	if err := waitForHelperStartup(ctx, adapter.verify, adapter.startupTimeout, adapter.retryInterval); err != nil {
 		return nil, fmt.Errorf("verify enrolled host helper: %w", err)
 	}
@@ -209,6 +236,16 @@ func (adapter *productionHelperEnrollment) Apply(ctx context.Context) ([]reconci
 		status = reconcile.SetupChangeUnchanged
 	}
 	return []reconcile.SetupChange{{Name: "host_helper", Description: "Verify and activate the enrolled host helper", Status: status}}, nil
+}
+
+func (adapter *productionHelperEnrollment) verifyInstalledPackage(ctx context.Context) error {
+	if adapter.verifyPackage == nil {
+		return nil
+	}
+	if err := adapter.verifyPackage(ctx); err != nil {
+		return fmt.Errorf("%w: %v", errUntrustedInstalledPackage, err)
+	}
+	return nil
 }
 
 func waitForHelperStartup(ctx context.Context, verify func(context.Context) error, timeout, interval time.Duration) error {

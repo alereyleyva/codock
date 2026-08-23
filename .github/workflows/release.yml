@@ -28,6 +28,7 @@ jobs:
       - env:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_ARCH: ${{ matrix.arch }}
+          CODOCK_APT_SIGNING_KEY_FINGERPRINT: ${{ secrets.APT_SIGNING_KEY_FINGERPRINT }}
         run: ./scripts/build-release-debian.sh --version "$RELEASE_VERSION" --arch "$RELEASE_ARCH"
       - uses: actions/upload-artifact@v4
         with:
@@ -81,6 +82,7 @@ jobs:
           RELEASE_ARCH: ${{ matrix.arch }}
           CODOCK_APPLICATION_SIGN_IDENTITY: ${{ secrets.MACOS_APPLICATION_SIGN_IDENTITY }}
           CODOCK_INSTALLER_SIGN_IDENTITY: ${{ secrets.MACOS_INSTALLER_SIGN_IDENTITY }}
+          CODOCK_DEVELOPER_TEAM_ID: ${{ secrets.MACOS_DEVELOPER_TEAM_ID }}
           CODOCK_NOTARY_KEY_FILE: ${{ runner.temp }}/codock-notary-key.p8
           CODOCK_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           CODOCK_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}

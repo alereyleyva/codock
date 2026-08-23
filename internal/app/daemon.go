@@ -22,6 +22,7 @@ import (
 	"github.com/alereyleyva/codock/internal/diagnostics"
 	"github.com/alereyleyva/codock/internal/docker"
 	"github.com/alereyleyva/codock/internal/domain"
+	"github.com/alereyleyva/codock/internal/hosthelper"
 	"github.com/alereyleyva/codock/internal/logging"
 	"github.com/alereyleyva/codock/internal/platform"
 	"github.com/alereyleyva/codock/internal/reconcile"
@@ -105,13 +106,13 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 	}
 	hostRuntime := options.HostRuntime
 	productionHostRuntime := false
+	installMode := CurrentInstallMode()
 	if hostRuntime == nil {
-		mode := CurrentInstallMode()
-		if err := validateInstallMode(mode); err != nil {
+		if err := validateInstallMode(installMode); err != nil {
 			return err
 		}
 		controller, err := reconcile.NewHostRuntimeController(reconcile.HostRuntimeControllerOptions{
-			InstallationID: installationID, AuthorizedUID: authorizedUID, InstallMode: mode,
+			InstallationID: installationID, AuthorizedUID: authorizedUID, InstallMode: installMode,
 			GOOS: runtime.GOOS, FilesystemRoot: "/", RuntimeDir: paths.RuntimeDir, State: store,
 			ReportTCPError: func(endpointID string, err error) {
 				logger.Warn("TCP proxy connection failed", "endpoint_id", endpointID, "error", err)
@@ -127,7 +128,15 @@ func RunDaemon(ctx context.Context, options DaemonOptions) (result error) {
 		defer func() { result = errors.Join(result, closer.Close()) }()
 	}
 	if productionHostRuntime {
-		activateProductionHostRuntime(ctx, hostRuntime.(runtimeActivator), logger)
+		if installMode == hosthelper.InstallModeRelease {
+			if err := verifyCurrentReleasePackage(ctx, "/"); err != nil {
+				logger.WarnContext(ctx, "host runtime activation blocked by package verification", "error", err)
+			} else {
+				activateProductionHostRuntime(ctx, hostRuntime.(runtimeActivator), logger)
+			}
+		} else {
+			activateProductionHostRuntime(ctx, hostRuntime.(runtimeActivator), logger)
+		}
 	}
 	upRunner := options.UpRunner
 	if upRunner == nil {

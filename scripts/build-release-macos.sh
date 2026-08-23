@@ -8,11 +8,13 @@ print_plan() {
     '03 assemble /Applications/Codock.app and /usr/local/bin/codock' \
     '04 assemble /Library/PrivilegedHelperTools/com.codock.host-helper' \
     '05 assemble /Library/LaunchDaemons/com.codock.host-helper.plist' \
-    '06 sign the app, helper, and installer or require explicit --unsigned' \
-    '07 build the architecture-specific macOS product package' \
-    '08 notarize and staple signed installers' \
-    '09 verify package metadata and signatures' \
-    '10 write a SHA-256 checksum'
+    '06 prepare /Library/Application Support/Codock for enrollment receipts' \
+    '07 include package lifecycle scripts' \
+    '08 sign the app, helper, and installer or require explicit --unsigned' \
+    '09 build the architecture-specific macOS product package' \
+    '10 notarize and staple signed installers' \
+    '11 verify package metadata and signatures' \
+    '12 write a SHA-256 checksum'
 }
 
 fail() {
@@ -83,10 +85,16 @@ if [ "$UNSIGNED" -eq 0 ]; then
   done
   [ -n "${CODOCK_APPLICATION_SIGN_IDENTITY-}" ] || fail 'CODOCK_APPLICATION_SIGN_IDENTITY is required unless --unsigned is set'
   [ -n "${CODOCK_INSTALLER_SIGN_IDENTITY-}" ] || fail 'CODOCK_INSTALLER_SIGN_IDENTITY is required unless --unsigned is set'
+  case "${CODOCK_DEVELOPER_TEAM_ID-}" in
+    ??????????) case "$CODOCK_DEVELOPER_TEAM_ID" in *[!A-Z0-9]*) fail 'CODOCK_DEVELOPER_TEAM_ID must be a 10-character uppercase identifier' ;; esac ;;
+    *) fail 'CODOCK_DEVELOPER_TEAM_ID must be a 10-character uppercase identifier' ;;
+  esac
   if [ -z "${CODOCK_NOTARY_KEYCHAIN_PROFILE-}" ]; then
     [ -n "${CODOCK_NOTARY_KEY_FILE-}" ] && [ -n "${CODOCK_NOTARY_KEY_ID-}" ] && [ -n "${CODOCK_NOTARY_ISSUER-}" ] || fail 'notary credentials are required unless --unsigned is set'
   fi
 fi
+
+RELEASE_AUTHORITY=${CODOCK_DEVELOPER_TEAM_ID:-UNSIGNED00}
 
 SCRIPT_DIRECTORY=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || fail 'cannot resolve script directory'
 REPOSITORY=$(git -C "$SCRIPT_DIRECTORY" rev-parse --show-toplevel 2>/dev/null) || fail 'script is not inside a Git repository'
@@ -117,14 +125,16 @@ APP=$ROOT/Applications/Codock.app
 APP_BINARY=$APP/Contents/MacOS/codock
 HELPER=$ROOT/Library/PrivilegedHelperTools/com.codock.host-helper
 SERVICE=$ROOT/Library/LaunchDaemons/com.codock.host-helper.plist
+STATE_ROOT="$ROOT/Library/Application Support/Codock"
 COMPONENT_DIRECTORY=$BUILD_DIRECTORY/components
 COMPONENT_PACKAGE=$COMPONENT_DIRECTORY/codock-host-helper.pkg
 DISTRIBUTION=$BUILD_DIRECTORY/distribution.xml
 install -d -m 0755 "$APP/Contents/MacOS" "$ROOT/usr/local/bin" "$ROOT/Library/PrivilegedHelperTools" "$ROOT/Library/LaunchDaemons" "$COMPONENT_DIRECTORY"
+install -d -m 0700 "$STATE_ROOT"
 
 APP_PACKAGE=github.com/alereyleyva/codock/internal/app
 HELPER_PACKAGE=main
-APP_LDFLAGS="-X $APP_PACKAGE.installMode=release -X $APP_PACKAGE.version=$VERSION -X $APP_PACKAGE.commit=$COMMIT -X $APP_PACKAGE.buildDate=$BUILD_DATE"
+APP_LDFLAGS="-X $APP_PACKAGE.installMode=release -X $APP_PACKAGE.version=$VERSION -X $APP_PACKAGE.commit=$COMMIT -X $APP_PACKAGE.buildDate=$BUILD_DATE -X $APP_PACKAGE.releaseAuthority=$RELEASE_AUTHORITY"
 HELPER_LDFLAGS="-X $HELPER_PACKAGE.installMode=release -X $HELPER_PACKAGE.version=$VERSION -X $HELPER_PACKAGE.commit=$COMMIT -X $HELPER_PACKAGE.buildDate=$BUILD_DATE"
 (
   cd "$REPOSITORY"
@@ -140,7 +150,7 @@ ln -s /Applications/Codock.app/Contents/MacOS/codock "$ROOT/usr/local/bin/codock
 plutil -lint "$APP/Contents/Info.plist" "$SERVICE" >/dev/null
 
 if [ "$UNSIGNED" -eq 0 ]; then
-  codesign --force --timestamp --options runtime --sign "$CODOCK_APPLICATION_SIGN_IDENTITY" "$HELPER"
+  codesign --force --timestamp --options runtime --identifier com.codock.host-helper --sign "$CODOCK_APPLICATION_SIGN_IDENTITY" "$HELPER"
   codesign --force --timestamp --options runtime --sign "$CODOCK_APPLICATION_SIGN_IDENTITY" "$APP"
   codesign --verify --strict --verbose=2 "$HELPER"
   codesign --verify --strict --verbose=2 "$APP"
@@ -149,7 +159,7 @@ fi
 find "$ROOT" -name '._*' -delete
 find "$ROOT" -exec touch -h -t "$TOUCH_DATE" {} +
 sed "s/__HOST_ARCHITECTURE__/$HOST_ARCH/g" "$REPOSITORY/packaging/macos/distribution.xml" > "$DISTRIBUTION"
-pkgbuild --root "$ROOT" --identifier com.codock.host-helper.pkg --version "$VERSION" --install-location / --ownership recommended "$COMPONENT_PACKAGE"
+pkgbuild --root "$ROOT" --identifier com.codock.host-helper.pkg --version "$VERSION" --install-location / --ownership recommended --scripts "$REPOSITORY/packaging/macos/scripts" "$COMPONENT_PACKAGE"
 
 if [ "$UNSIGNED" -eq 1 ]; then
   OUTPUT=$DIST_DIRECTORY/codock-$VERSION-darwin-$ARCH-unsigned.pkg
@@ -174,6 +184,7 @@ EXPANDED_PAYLOAD=$BUILD_DIRECTORY/expanded/codock-host-helper.pkg/Payload
 [ -x "$EXPANDED_PAYLOAD/Applications/Codock.app/Contents/MacOS/codock" ] || fail 'package payload omitted the Codock app binary'
 [ -x "$EXPANDED_PAYLOAD/Library/PrivilegedHelperTools/com.codock.host-helper" ] || fail 'package payload omitted the host helper'
 [ -f "$EXPANDED_PAYLOAD/Library/LaunchDaemons/com.codock.host-helper.plist" ] || fail 'package payload omitted the LaunchDaemon'
+[ -d "$EXPANDED_PAYLOAD/Library/Application Support/Codock" ] || fail 'package payload omitted the enrollment state directory'
 [ -L "$EXPANDED_PAYLOAD/usr/local/bin/codock" ] || fail 'package payload omitted the codock command link'
 if find "$EXPANDED_PAYLOAD" -name '._*' -print | grep . >/dev/null 2>&1; then
   fail 'expanded package payload contains AppleDouble sidecar files'

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+label=com.codock.host-helper
+if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+  /bin/launchctl bootout "system/$label"
+fi

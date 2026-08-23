@@ -11,10 +11,11 @@ const (
 )
 
 var (
-	version     = "dev"
-	commit      = "unknown"
-	buildDate   = "unknown"
-	installMode = string(hosthelper.InstallModeSourceDevelopment)
+	version          = "dev"
+	commit           = "unknown"
+	buildDate        = "unknown"
+	installMode      = string(hosthelper.InstallModeSourceDevelopment)
+	releaseAuthority = "unconfigured"
 )
 
 type BuildInfo = daemon.BuildInfo
@@ -31,4 +32,8 @@ func CurrentBuildInfo() BuildInfo {
 
 func CurrentInstallMode() hosthelper.InstallMode {
 	return hosthelper.InstallMode(installMode)
+}
+
+func CurrentReleaseAuthority() string {
+	return releaseAuthority
 }

@@ -92,6 +92,68 @@ func TestProductionHelperEnrollmentWaitsForHelperSocketAfterServiceActivation(t 
 	}
 }
 
+func TestProductionReleaseSetupRejectsUntrustedPackageBeforeElevationOrActivation(t *testing.T) {
+	activator := &setupRuntimeActivator{}
+	root := t.TempDir()
+	setup, err := newProductionSetupReconciler(productionSetupOptions{
+		InstallMode:        hosthelper.InstallModeRelease,
+		GOOS:               "darwin",
+		FilesystemRoot:     root,
+		InstallationID:     "installation-1",
+		AuthorizedUID:      501,
+		LoopbackCIDR:       "127.80.0.0/16",
+		Paths:              daemonTestPaths(root),
+		Runtime:            activator,
+		VerifyDocker:       func(context.Context) error { return nil },
+		VerifyCompose:      func(context.Context) error { return nil },
+		VerifyPackage:      func(context.Context) error { return errors.New("package signature is untrusted") },
+		VerifyHelper:       func(context.Context) error { return errors.New("not enrolled") },
+		InspectUserService: func(context.Context) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := setup.Preview(context.Background())
+	if err == nil || !errors.Is(err, errUntrustedInstalledPackage) {
+		t.Fatalf("Preview() result = %#v, error = %v", preview, err)
+	}
+	for _, change := range preview.Changes {
+		if change.Elevation != nil {
+			t.Fatalf("untrusted package exposed elevation request: %#v", change)
+		}
+	}
+	if activator.calls != 0 {
+		t.Fatalf("runtime activations = %d, want 0", activator.calls)
+	}
+}
+
+func TestProductionReleaseSetupRechecksPackageBeforeActivation(t *testing.T) {
+	activator := &setupRuntimeActivator{}
+	packageChecks := 0
+	adapter := &productionHelperEnrollment{
+		runtime: activator,
+		verifyPackage: func(context.Context) error {
+			packageChecks++
+			if packageChecks > 1 {
+				return errors.New("package changed after preview")
+			}
+			return nil
+		},
+		verify:         func(context.Context) error { return nil },
+		startupTimeout: 100 * time.Millisecond,
+		retryInterval:  time.Millisecond,
+	}
+	if _, err := adapter.Preview(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Apply(context.Background()); !errors.Is(err, errUntrustedInstalledPackage) {
+		t.Fatalf("Apply() error = %v", err)
+	}
+	if activator.calls != 0 {
+		t.Fatalf("runtime activations = %d, want 0", activator.calls)
+	}
+}
+
 type setupRuntimeActivator struct{ calls int }
 
 func (runtime *setupRuntimeActivator) Activate(context.Context) error {

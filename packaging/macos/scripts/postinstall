@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+
+/usr/bin/install -d -o root -g wheel -m 0700 "/Library/Application Support/Codock"

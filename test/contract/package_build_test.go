@@ -23,6 +23,8 @@ func TestReleasePackageBuildPlans(t *testing.T) {
 				"assemble /Applications/Codock.app and /usr/local/bin/codock",
 				"assemble /Library/PrivilegedHelperTools/com.codock.host-helper",
 				"assemble /Library/LaunchDaemons/com.codock.host-helper.plist",
+				"prepare /Library/Application Support/Codock for enrollment receipts",
+				"include package lifecycle scripts",
 				"sign the app, helper, and installer or require explicit --unsigned",
 				"notarize and staple signed installers",
 				"write a SHA-256 checksum",
@@ -53,6 +55,41 @@ func TestReleasePackageBuildPlans(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMacOSReleasePackageIncludesEnrollmentStateAndLifecycle(t *testing.T) {
+	repository := packageRepositoryRoot(t)
+	builder, err := os.ReadFile(filepath.Join(repository, "scripts", "build-release-macos.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		`STATE_ROOT="$ROOT/Library/Application Support/Codock"`,
+		`install -d -m 0700 "$STATE_ROOT"`,
+		`--scripts "$REPOSITORY/packaging/macos/scripts"`,
+		`--identifier com.codock.host-helper`,
+	} {
+		if !strings.Contains(string(builder), required) {
+			t.Errorf("macOS package builder omitted %q", required)
+		}
+	}
+	distribution, err := os.ReadFile(filepath.Join(repository, "packaging", "macos", "distribution.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(distribution), `require-scripts="true"`) {
+		t.Error("macOS distribution does not allow lifecycle scripts")
+	}
+	for _, name := range []string{"preinstall", "postinstall"} {
+		info, err := os.Stat(filepath.Join(repository, "packaging", "macos", "scripts", name))
+		if err != nil {
+			t.Errorf("macOS lifecycle script %s: %v", name, err)
+			continue
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("macOS lifecycle script %s is not executable", name)
+		}
 	}
 }
 
@@ -87,6 +124,30 @@ func TestHostHelperBuildMetadataTargetsMainPackage(t *testing.T) {
 			}
 			if !strings.Contains(string(contents), "HELPER_PACKAGE=main") {
 				t.Fatalf("%s does not target package main for host-helper linker metadata", script)
+			}
+		})
+	}
+}
+
+func TestReleaseBuildsEmbedPlatformPackageAuthority(t *testing.T) {
+	repository := packageRepositoryRoot(t)
+	tests := []struct {
+		script    string
+		authority string
+	}{
+		{script: "build-release-macos.sh", authority: "CODOCK_DEVELOPER_TEAM_ID"},
+		{script: "build-release-debian.sh", authority: "CODOCK_APT_SIGNING_KEY_FINGERPRINT"},
+	}
+	for _, test := range tests {
+		t.Run(test.script, func(t *testing.T) {
+			contents, err := os.ReadFile(filepath.Join(repository, "scripts", test.script))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, required := range []string{test.authority, "releaseAuthority=$RELEASE_AUTHORITY"} {
+				if !strings.Contains(string(contents), required) {
+					t.Errorf("%s omitted %q", test.script, required)
+				}
 			}
 		})
 	}
