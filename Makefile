@@ -5,7 +5,7 @@ VERSION ?=
 ARCH ?= $(shell $(GO) env GOARCH)
 PACKAGE_FLAGS ?=
 
-.PHONY: build package-macos package-debian install-development-macos install-development-linux test unit race integration e2e fuzz vuln fmt vet clean
+.PHONY: build package-macos package-debian package-apt install-development-macos install-development-linux test unit race integration e2e fuzz vuln fmt vet clean
 
 build:
 	mkdir -p $(BIN_DIR)
@@ -17,6 +17,9 @@ package-macos:
 
 package-debian:
 	./scripts/build-release-debian.sh --version "$(VERSION)" --arch "$(ARCH)"
+
+package-apt:
+	./scripts/build-apt-repository.sh --version "$(VERSION)"
 
 install-development-macos:
 	./scripts/install-development-macos.sh

@@ -6,7 +6,7 @@ print_plan() {
     '01 validate version, architecture, and source date' \
     '02 build release-mode codock and codock-host-helper binaries' \
     '03 assemble /usr/bin/codock and /usr/libexec/codock-host-helper' \
-    '04 assemble systemd and tmpfiles metadata' \
+    '04 assemble systemd, tmpfiles, and license metadata' \
     '05 add package lifecycle scripts without starting an unenrolled helper' \
     '06 normalize package timestamps' \
     '07 build a root-owned Debian package' \
@@ -98,7 +98,7 @@ umask 022
 
 ROOT=$BUILD_DIRECTORY/root
 CONTROL=$ROOT/DEBIAN
-install -d -m 0755 "$ROOT/usr/bin" "$ROOT/usr/libexec" "$ROOT/usr/lib/systemd/system" "$ROOT/usr/lib/tmpfiles.d" "$CONTROL"
+install -d -m 0755 "$ROOT/usr/bin" "$ROOT/usr/libexec" "$ROOT/usr/lib/systemd/system" "$ROOT/usr/lib/tmpfiles.d" "$ROOT/usr/share/doc/codock" "$CONTROL"
 
 APP_PACKAGE=github.com/alereyleyva/codock/internal/app
 HELPER_PACKAGE=main
@@ -112,6 +112,7 @@ HELPER_LDFLAGS="-X $HELPER_PACKAGE.installMode=release -X $HELPER_PACKAGE.versio
 chmod 0755 "$ROOT/usr/bin/codock" "$ROOT/usr/libexec/codock-host-helper"
 install -m 0644 "$REPOSITORY/packaging/linux/codock-host-helper.service" "$ROOT/usr/lib/systemd/system/codock-host-helper.service"
 install -m 0644 "$REPOSITORY/packaging/linux/tmpfiles.conf" "$ROOT/usr/lib/tmpfiles.d/codock.conf"
+install -m 0644 "$REPOSITORY/LICENSE" "$ROOT/usr/share/doc/codock/copyright"
 
 INSTALLED_SIZE=$(du -sk "$ROOT/usr" | cut -f1)
 cat > "$CONTROL/control" <<EOF
@@ -122,6 +123,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: Codock Maintainers <maintainers@codock.dev>
 Installed-Size: $INSTALLED_SIZE
+Depends: iproute2, systemd
 Suggests: docker.io (>= 28), docker-compose-v2 (>= 2.24.4)
 Description: Local orchestration with stable project endpoints
  Codock runs Compose projects through stable local HTTP and TCP endpoints
@@ -130,18 +132,29 @@ EOF
 cat > "$CONTROL/postinst" <<'EOF'
 #!/bin/sh
 set -e
+install -d -o root -g root -m 0700 /var/lib/codock
 if command -v systemd-tmpfiles >/dev/null 2>&1; then
   systemd-tmpfiles --create codock.conf
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
+  if [ -f /var/lib/codock/enrollment.json ]; then
+    systemctl enable codock-host-helper.service
+    systemctl restart codock-host-helper.service
+  fi
 fi
 EOF
 cat > "$CONTROL/prerm" <<'EOF'
 #!/bin/sh
 set -e
-if [ "${1-}" = remove ] && [ -d /run/systemd/system ]; then
-  systemctl disable --now codock-host-helper.service >/dev/null 2>&1 || true
+if [ "${1-}" = remove ]; then
+  if [ -e /var/lib/codock/enrollment.json ] || [ -e /var/lib/codock/receipts.json ]; then
+    printf '%s\n' 'Codock is still configured. Run codock uninstall as the enrolled user before removing the package.' >&2
+    exit 1
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl disable --now codock-host-helper.service
+  fi
 fi
 EOF
 cat > "$CONTROL/postrm" <<'EOF'
@@ -149,6 +162,10 @@ cat > "$CONTROL/postrm" <<'EOF'
 set -e
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
+fi
+if [ "${1-}" = purge ]; then
+  rmdir /run/codock >/dev/null 2>&1 || true
+  rmdir /var/lib/codock >/dev/null 2>&1 || true
 fi
 EOF
 chmod 0644 "$CONTROL/control"

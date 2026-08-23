@@ -5,11 +5,11 @@ print_plan() {
   printf '%s\n' \
     '01 validate version, architecture, source date, and signing mode' \
     '02 build release-mode codock and codock-host-helper binaries' \
-    '03 assemble /Applications/Codock.app and /usr/local/bin/codock' \
+    '03 assemble /Applications/Codock.app, its license, and /usr/local/bin/codock' \
     '04 assemble /Library/PrivilegedHelperTools/com.codock.host-helper' \
     '05 assemble /Library/LaunchDaemons/com.codock.host-helper.plist' \
     '06 prepare /Library/Application Support/Codock for enrollment receipts' \
-    '07 include package lifecycle scripts' \
+    '07 include package lifecycle and payload removal scripts' \
     '08 sign the app, helper, and installer or require explicit --unsigned' \
     '09 build the architecture-specific macOS product package' \
     '10 notarize and staple signed installers' \
@@ -123,13 +123,15 @@ export COPYFILE_DISABLE=1
 ROOT=$BUILD_DIRECTORY/root
 APP=$ROOT/Applications/Codock.app
 APP_BINARY=$APP/Contents/MacOS/codock
+APP_LICENSE=$APP/Contents/Resources/LICENSE.txt
 HELPER=$ROOT/Library/PrivilegedHelperTools/com.codock.host-helper
 SERVICE=$ROOT/Library/LaunchDaemons/com.codock.host-helper.plist
 STATE_ROOT="$ROOT/Library/Application Support/Codock"
+UNINSTALLER=$ROOT/usr/local/libexec/codock-uninstall-package
 COMPONENT_DIRECTORY=$BUILD_DIRECTORY/components
 COMPONENT_PACKAGE=$COMPONENT_DIRECTORY/codock-host-helper.pkg
 DISTRIBUTION=$BUILD_DIRECTORY/distribution.xml
-install -d -m 0755 "$APP/Contents/MacOS" "$ROOT/usr/local/bin" "$ROOT/Library/PrivilegedHelperTools" "$ROOT/Library/LaunchDaemons" "$COMPONENT_DIRECTORY"
+install -d -m 0755 "$APP/Contents/MacOS" "$APP/Contents/Resources" "$ROOT/usr/local/bin" "$ROOT/usr/local/libexec" "$ROOT/Library/PrivilegedHelperTools" "$ROOT/Library/LaunchDaemons" "$COMPONENT_DIRECTORY"
 install -d -m 0700 "$STATE_ROOT"
 
 APP_PACKAGE=github.com/alereyleyva/codock/internal/app
@@ -142,9 +144,11 @@ HELPER_LDFLAGS="-X $HELPER_PACKAGE.installMode=release -X $HELPER_PACKAGE.versio
   CGO_ENABLED=0 GOOS=darwin GOARCH=$ARCH go build -trimpath -buildvcs=false -ldflags "$HELPER_LDFLAGS" -o "$HELPER" ./cmd/codock-host-helper
 )
 chmod 0755 "$APP_BINARY" "$HELPER"
+install -m 0644 "$REPOSITORY/LICENSE" "$APP_LICENSE"
 sed -e "s/__SHORT_VERSION__/$VERSION/g" -e "s/__BUILD_VERSION__/$SOURCE_DATE_EPOCH/g" "$REPOSITORY/packaging/macos/Info.plist" > "$APP/Contents/Info.plist"
 chmod 0644 "$APP/Contents/Info.plist"
 install -m 0644 "$REPOSITORY/packaging/macos/codock-host-helper.plist" "$SERVICE"
+install -m 0755 "$REPOSITORY/packaging/macos/uninstall-package" "$UNINSTALLER"
 xattr -cr "$ROOT"
 ln -s /Applications/Codock.app/Contents/MacOS/codock "$ROOT/usr/local/bin/codock"
 plutil -lint "$APP/Contents/Info.plist" "$SERVICE" >/dev/null
@@ -182,10 +186,12 @@ fi
 pkgutil --expand-full "$OUTPUT" "$BUILD_DIRECTORY/expanded"
 EXPANDED_PAYLOAD=$BUILD_DIRECTORY/expanded/codock-host-helper.pkg/Payload
 [ -x "$EXPANDED_PAYLOAD/Applications/Codock.app/Contents/MacOS/codock" ] || fail 'package payload omitted the Codock app binary'
+[ -f "$EXPANDED_PAYLOAD/Applications/Codock.app/Contents/Resources/LICENSE.txt" ] || fail 'package payload omitted the license'
 [ -x "$EXPANDED_PAYLOAD/Library/PrivilegedHelperTools/com.codock.host-helper" ] || fail 'package payload omitted the host helper'
 [ -f "$EXPANDED_PAYLOAD/Library/LaunchDaemons/com.codock.host-helper.plist" ] || fail 'package payload omitted the LaunchDaemon'
 [ -d "$EXPANDED_PAYLOAD/Library/Application Support/Codock" ] || fail 'package payload omitted the enrollment state directory'
 [ -L "$EXPANDED_PAYLOAD/usr/local/bin/codock" ] || fail 'package payload omitted the codock command link'
+[ -x "$EXPANDED_PAYLOAD/usr/local/libexec/codock-uninstall-package" ] || fail 'package payload omitted the removal command'
 if find "$EXPANDED_PAYLOAD" -name '._*' -print | grep . >/dev/null 2>&1; then
   fail 'expanded package payload contains AppleDouble sidecar files'
 fi

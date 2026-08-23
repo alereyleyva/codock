@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+
+fail() {
+  printf 'Codock package removal: %s\n' "$*" >&2
+  exit 1
+}
+
+[ "$(/usr/bin/id -u)" -eq 0 ] || fail 'run this command with sudo'
+
+state_root="/Library/Application Support/Codock"
+for receipt in "$state_root/enrollment.json" "$state_root/receipts.json"; do
+  [ ! -e "$receipt" ] || fail 'run codock uninstall as the enrolled user before removing the package'
+done
+[ ! -S /var/run/codock/host-helper.sock ] || fail 'the host helper is still running; run codock uninstall first'
+
+receipt=com.codock.host-helper.pkg
+if /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
+  bom="/var/db/receipts/$receipt.bom"
+  [ -f "$bom" ] || fail 'the package bill of materials is missing'
+  if ! /usr/bin/lsbom -f -p fsc "$bom" | while IFS="$(printf '\t')" read -r relative expected_size expected_checksum; do
+    path=/${relative#./}
+    [ -f "$path" ] && [ ! -L "$path" ] || exit 1
+    set -- $(/usr/bin/cksum "$path")
+    [ "$1" = "$expected_checksum" ] && [ "$2" = "$expected_size" ] || exit 1
+  done; then
+    fail 'package-owned files were modified; reinstall the same package before removal'
+  fi
+else
+  for path in /Applications/Codock.app /Library/PrivilegedHelperTools/com.codock.host-helper /Library/LaunchDaemons/com.codock.host-helper.plist; do
+    [ ! -e "$path" ] || fail 'the package receipt is missing while payload files remain'
+  done
+fi
+
+label=com.codock.host-helper
+if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+  /bin/launchctl bootout "system/$label"
+fi
+
+command_link=/usr/local/bin/codock
+if [ -e "$command_link" ] || [ -L "$command_link" ]; then
+  [ -L "$command_link" ] && [ "$(/usr/bin/readlink "$command_link")" = /Applications/Codock.app/Contents/MacOS/codock ] || fail 'the Codock command link was modified; move it aside before retrying'
+  /bin/rm -f "$command_link"
+fi
+/bin/rm -rf /Applications/Codock.app
+/bin/rm -f /Library/PrivilegedHelperTools/com.codock.host-helper
+/bin/rm -f /Library/LaunchDaemons/com.codock.host-helper.plist
+if /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
+  /usr/sbin/pkgutil --forget "$receipt" >/dev/null
+fi
+/bin/rmdir /var/run/codock 2>/dev/null || true
+/bin/rmdir "$state_root" 2>/dev/null || true
+printf 'Removed the Codock package payload.\n'
+/bin/rm -f /usr/local/libexec/codock-uninstall-package

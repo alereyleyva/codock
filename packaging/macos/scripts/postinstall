@@ -2,3 +2,13 @@
 set -eu
 
 /usr/bin/install -d -o root -g wheel -m 0700 "/Library/Application Support/Codock"
+
+label=com.codock.host-helper
+service=/Library/LaunchDaemons/com.codock.host-helper.plist
+enrollment="/Library/Application Support/Codock/enrollment.json"
+if [ -f "$enrollment" ]; then
+  if ! /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+    /bin/launchctl bootstrap system "$service"
+  fi
+  /bin/launchctl kickstart -k "system/$label"
+fi
