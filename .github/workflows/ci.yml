@@ -22,6 +22,38 @@ jobs:
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  test-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+      - name: Build unsigned macOS package candidate
+        run: ./scripts/build-release-macos.sh --version 0.0.0 --arch arm64 --unsigned
+
+  packaging-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - run: sh -n scripts/*.sh packaging/macos/scripts/* packaging/macos/uninstall-package
+      - run: ./scripts/build-release-debian.sh --print-plan
+      - run: ./scripts/build-release-macos.sh --print-plan
+      - run: ./scripts/build-apt-repository.sh --print-plan
+      - name: Build Debian package candidate
+        env:
+          CODOCK_APT_SIGNING_KEY_FINGERPRINT: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        run: ./scripts/build-release-debian.sh --version 0.0.0 --arch amd64
+
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 20

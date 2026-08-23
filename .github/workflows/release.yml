@@ -12,7 +12,40 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify immutable release ref
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = "refs/tags/v$RELEASE_VERSION"
+          test "$(git rev-list -n 1 "v$RELEASE_VERSION")" = "$GITHUB_SHA"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+
+  verify-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+
   debian-package:
+    needs: verify
+    environment: release-signing
     strategy:
       matrix:
         include:
@@ -39,6 +72,8 @@ jobs:
           if-no-files-found: error
 
   macos-package:
+    needs: [verify, verify-macos]
+    environment: release-signing
     strategy:
       matrix:
         include:
@@ -58,6 +93,7 @@ jobs:
           KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
         run: |
           set -eu
+          umask 077
           test -n "$CERTIFICATE_P12_BASE64"
           test -n "$CERTIFICATE_PASSWORD"
           test -n "$KEYCHAIN_PASSWORD"
@@ -101,3 +137,214 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/codock-release.keychain-db" || true
           rm -f "$RUNNER_TEMP/codock-release.p12" "$RUNNER_TEMP/codock-notary-key.p8"
+
+  apt-repository:
+    needs: debian-package
+    runs-on: ubuntu-latest
+    environment: release-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: codock-${{ inputs.version }}-debian-*
+          path: dist
+          merge-multiple: true
+      - name: Import APT signing key
+        env:
+          APT_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.APT_SIGNING_PRIVATE_KEY_BASE64 }}
+          APT_SIGNING_KEY_FINGERPRINT: ${{ secrets.APT_SIGNING_KEY_FINGERPRINT }}
+          GNUPGHOME: ${{ runner.temp }}/codock-gnupg
+        run: |
+          set -eu
+          umask 077
+          test -n "$APT_SIGNING_PRIVATE_KEY_BASE64"
+          test -n "$APT_SIGNING_KEY_FINGERPRINT"
+          install -d -m 0700 "$GNUPGHOME"
+          printf '%s' "$APT_SIGNING_PRIVATE_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/codock-apt-signing-key.asc"
+          gpg --batch --import "$RUNNER_TEMP/codock-apt-signing-key.asc"
+          gpg --batch --with-colons --list-secret-keys "$APT_SIGNING_KEY_FINGERPRINT" | grep -F "fpr:::::::::$APT_SIGNING_KEY_FINGERPRINT:"
+      - name: Build signed APT repository
+        env:
+          CODOCK_APT_SIGNING_KEY_FINGERPRINT: ${{ secrets.APT_SIGNING_KEY_FINGERPRINT }}
+          GNUPGHOME: ${{ runner.temp }}/codock-gnupg
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev
+          ./scripts/build-apt-repository.sh --version "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codock-${{ inputs.version }}-apt-repository
+          path: dist/apt
+          if-no-files-found: error
+      - name: Remove signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/codock-apt-signing-key.asc" "$RUNNER_TEMP/codock-gnupg"
+
+  apt-package-lifecycle:
+    needs: apt-repository
+    strategy:
+      matrix:
+        platform:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+        image:
+          - ubuntu:24.04
+          - debian:13-slim
+    runs-on: ${{ matrix.platform.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: codock-${{ inputs.version }}-apt-repository
+          path: dist/apt
+      - name: Test signed install and removal
+        run: |
+          docker run --rm -v "$PWD/dist/apt:/repository:ro" "${{ matrix.image }}" sh -c '
+            set -eu
+            export DEBIAN_FRONTEND=noninteractive
+            install -m 0644 /repository/codock-archive-keyring.gpg /usr/share/keyrings/codock-archive-keyring.gpg
+            printf "%s\n" "deb [signed-by=/usr/share/keyrings/codock-archive-keyring.gpg] file:/repository stable main" > /etc/apt/sources.list.d/codock.list
+            apt-get update >/dev/null
+            apt-get install -y codock >/dev/null
+            test "$(dpkg --print-architecture)" = "${{ matrix.platform.arch }}"
+            test -x /usr/bin/codock
+            test -x /usr/libexec/codock-host-helper
+            test -d /var/lib/codock
+            touch /var/lib/codock/receipts.json
+            if apt-get remove -y codock >/tmp/codock-remove.log 2>&1; then
+              exit 1
+            fi
+            dpkg-query -W codock >/dev/null
+            rm -f /var/lib/codock/receipts.json
+            apt-get remove -y codock >/dev/null
+            apt-get purge -y codock >/dev/null
+          '
+
+  linux-systemd-lifecycle:
+    needs: apt-repository
+    strategy:
+      matrix:
+        platform:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.platform.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: codock-${{ inputs.version }}-apt-repository
+          path: dist/apt
+      - name: Test enrolled systemd lifecycle
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_ARCH: ${{ matrix.platform.arch }}
+        run: |
+          set -eu
+          container="codock-systemd-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RELEASE_ARCH"
+          cleanup() {
+            docker rm -f "$container" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          package="$PWD/dist/apt/pool/main/c/codock/codock_${RELEASE_VERSION}_${RELEASE_ARCH}.deb"
+          docker run --privileged --cgroupns=host --name "$container" -d -v "$package:/package.deb:ro" ubuntu:24.04 sh -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update >/dev/null
+            apt-get install -y systemd curl >/dev/null
+            exec /usr/lib/systemd/systemd
+          '
+          attempts=0
+          while :; do
+            state=$(docker exec "$container" systemctl is-system-running 2>/dev/null || true)
+            case "$state" in
+              running|degraded) break ;;
+            esac
+            attempts=$((attempts + 1))
+            test "$attempts" -lt 60
+            sleep 1
+          done
+          docker exec "$container" sh -c '
+            set -eu
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get install -y /package.deb >/dev/null
+            cp /etc/hosts /tmp/hosts
+            umount /etc/hosts
+            cp /tmp/hosts /etc/hosts
+            /usr/libexec/codock-host-helper enroll --installation systemd-validation --uid 0 --loopback-cidr 127.80.0.0/16 >/dev/null
+            attempts=0
+            while ! curl --silent --fail --unix-socket /run/codock/host-helper.sock http://localhost/v1/installations/systemd-validation >/dev/null 2>&1; do
+              attempts=$((attempts + 1))
+              test "$attempts" -lt 50
+              sleep 1
+            done
+            curl --silent --show-error --fail --unix-socket /run/codock/host-helper.sock -H "Content-Type: application/json" -d "{\"installation_id\":\"systemd-validation\",\"generation\":1,\"records\":[{\"address\":\"127.0.0.1\",\"hostname\":\"systemd-validation.dev.test\"}]}" http://localhost/v1/hosts/reconcile >/dev/null
+            curl --silent --show-error --fail --unix-socket /run/codock/host-helper.sock -H "Content-Type: application/json" -d "{\"installation_id\":\"systemd-validation\",\"generation\":1,\"addresses\":[\"127.80.0.2\"]}" http://localhost/v1/loopback/reconcile >/dev/null
+            apt-get install --reinstall -y /package.deb >/dev/null
+            attempts=0
+            while ! curl --silent --fail --unix-socket /run/codock/host-helper.sock http://localhost/v1/installations/systemd-validation >/dev/null 2>&1; do
+              attempts=$((attempts + 1))
+              test "$attempts" -lt 50
+              sleep 1
+            done
+            curl --silent --show-error --fail --unix-socket /run/codock/host-helper.sock -H "Content-Type: application/json" -d "{\"installation_id\":\"systemd-validation\",\"generation\":2,\"records\":[{\"address\":\"127.0.0.1\",\"hostname\":\"systemd-validation.dev.test\"}]}" http://localhost/v1/hosts/reconcile >/dev/null
+            curl --silent --show-error --fail --unix-socket /run/codock/host-helper.sock -H "Content-Type: application/json" -d "{\"generation\":3}" http://localhost/v1/installations/systemd-validation/uninstall >/dev/null
+            attempts=0
+            while systemctl is-active --quiet codock-host-helper.service; do
+              attempts=$((attempts + 1))
+              test "$attempts" -lt 50
+              sleep 1
+            done
+            test -x /usr/libexec/codock-host-helper
+            test ! -e /var/lib/codock/enrollment.json
+            test ! -e /var/lib/codock/receipts.json
+            apt-get remove -y codock >/dev/null
+            apt-get purge -y codock >/dev/null
+          '
+
+  stage-github-release:
+    needs: [macos-package, apt-package-lifecycle, linux-systemd-lifecycle]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: release-signing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: codock-${{ inputs.version }}-*
+          path: release-assets
+      - name: Assemble release assets
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          archive="codock-$RELEASE_VERSION-apt-repository.tar.gz"
+          tar -C "release-assets/codock-$RELEASE_VERSION-apt-repository" -czf "release-assets/$archive" .
+          (cd release-assets && sha256sum "$archive" > "$archive.sha256")
+      - name: Stage GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          assets=(
+            release-assets/codock-*/*.pkg
+            release-assets/codock-*/*.pkg.sha256
+            "release-assets/codock-$RELEASE_VERSION-apt-repository.tar.gz"
+            "release-assets/codock-$RELEASE_VERSION-apt-repository.tar.gz.sha256"
+          )
+          if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
+            test "$(gh release view "v$RELEASE_VERSION" --json isDraft --jq .isDraft)" = true
+            gh release view "v$RELEASE_VERSION" --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+              gh release delete-asset "v$RELEASE_VERSION" "$asset" --yes
+            done
+            gh release upload "v$RELEASE_VERSION" "${assets[@]}"
+          else
+            gh release create "v$RELEASE_VERSION" \
+              --verify-tag \
+              --generate-notes \
+              --draft \
+              --title "Codock $RELEASE_VERSION" \
+              "${assets[@]}"
+          fi
